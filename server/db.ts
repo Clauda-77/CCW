@@ -7316,6 +7316,13 @@ const legacyMemoClassification = (
   return /إدخال مواد قديمة|إرجاع|مرتجع/.test(value) ? "return" : "purchase";
 };
 
+const usesAutomaticSerial = (
+  type: "inbound" | "outbound",
+  classification: MemoClassification
+) =>
+  (type === "inbound" && classification === "return") ||
+  (type === "outbound" && classification === "adjustment");
+
 export async function listMemos(type: "inbound" | "outbound", limit = 60) {
   const db = await getDb();
   if (!db) return [];
@@ -7534,15 +7541,24 @@ export async function getMemoReconciliation(memoId: number) {
   return row ?? null;
 }
 
-export async function getNextMemoSerialNumber() {
+export async function getNextMemoSerialNumber(
+  type: "inbound" | "outbound",
+  classification: MemoClassification
+) {
   const db = await getDb();
   if (!db) return "1";
-  const rows = await db.select({ memoNumber: memos.memoNumber }).from(memos);
-  const latestSerial = rows.reduce((highest, row) => {
-    const value = String(row.memoNumber).trim();
-    return /^\d+$/.test(value) ? Math.max(highest, Number(value)) : highest;
-  }, 0);
-  return String(latestSerial + 1);
+  const rows = await db
+    .select({ memoNumber: memos.memoNumber, notes: memos.notes })
+    .from(memos)
+    .where(eq(memos.type, type))
+    .orderBy(desc(memos.id));
+  const previous = rows.find(
+    row => legacyMemoClassification(type, row.notes) === classification
+  );
+  const previousSerial = Number(previous?.memoNumber);
+  if (!Number.isInteger(previousSerial) || previousSerial < 1 || previousSerial > 50)
+    return "1";
+  return String(previousSerial === 50 ? 1 : previousSerial + 1);
 }
 
 export async function getNextMemoId() {
@@ -7624,6 +7640,12 @@ export async function createMemo(input: {
     const status = "approved" as const;
     const postedAt = new Date();
     const memoNumber = input.memoNumber.trim();
+    const automaticSerial = usesAutomaticSerial(input.type, input.classification);
+    if (
+      automaticSerial &&
+      (!/^\d+$/.test(memoNumber) || Number(memoNumber) < 1 || Number(memoNumber) > 50)
+    )
+      throw new Error("الرقم المتسلسل يجب أن يكون من 1 إلى 50.");
     if (input.partyId) {
       const [party] = await tx
         .select({ type: parties.type })
@@ -7639,15 +7661,17 @@ export async function createMemo(input: {
       if (!party || !allowed.includes(party.type))
         throw new Error("نوع الجهة المختارة لا يطابق نوع المذكرة.");
     }
-    const [existing] = await tx
-      .select({ id: memos.id, status: memos.status })
-      .from(memos)
-      .where(and(eq(memos.type, input.type), eq(memos.memoNumber, memoNumber)))
-      .limit(1);
-    if (existing)
-      throw new Error(
-        `رقم المذكرة ${memoNumber} موجود مسبقًا ضمن هذا النوع وحالتها «${existing.status}». افتح السجل الموجود للمعاينة بدل إنشاء نسخة مكررة.`
-      );
+    if (!automaticSerial) {
+      const [existing] = await tx
+        .select({ id: memos.id, status: memos.status })
+        .from(memos)
+        .where(and(eq(memos.type, input.type), eq(memos.memoNumber, memoNumber)))
+        .limit(1);
+      if (existing)
+        throw new Error(
+          `رقم المذكرة ${memoNumber} موجود مسبقًا ضمن هذا النوع وحالتها «${existing.status}». افتح السجل الموجود للمعاينة بدل إنشاء نسخة مكررة.`
+        );
+    }
     const financialNumber =
       input.classification === "purchase" || input.classification === "transfer"
         ? memoNumber
@@ -7798,13 +7822,17 @@ export async function getMemoDetails(id: number) {
 export async function getMemoDetailsByNumber(memoNumber: string) {
   const db = await getDb();
   if (!db) throw new Error("قاعدة البيانات غير متاحة حاليًا.");
-  const [row] = await db
+  const rows = await db
     .select({ id: memos.id })
     .from(memos)
     .where(eq(memos.memoNumber, memoNumber.trim()))
-    .limit(1);
-  if (!row) throw new Error("المذكرة غير موجودة.");
-  return getMemoDetails(row.id);
+    .limit(2);
+  if (!rows.length) throw new Error("المذكرة غير موجودة.");
+  if (rows.length > 1)
+    throw new Error(
+      "هذا الرقم المتسلسل استُخدم أكثر من مرة بسبب تكرار الدورة من 1 إلى 50. افتح المذكرة المطلوبة من سجل المذكرات."
+    );
+  return getMemoDetails(rows[0].id);
 }
 
 export async function updateMemo(input: {
@@ -7840,6 +7868,13 @@ export async function updateMemo(input: {
       .where(eq(memos.id, input.id))
       .limit(1);
     if (!memo) throw new Error("المذكرة غير موجودة.");
+    const automaticSerial = usesAutomaticSerial(memo.type, input.classification);
+    const memoNumber = input.memoNumber.trim();
+    if (
+      automaticSerial &&
+      (!/^\d+$/.test(memoNumber) || Number(memoNumber) < 1 || Number(memoNumber) > 50)
+    )
+      throw new Error("الرقم المتسلسل يجب أن يكون من 1 إلى 50.");
     if (input.partyId) {
       const [party] = await tx
         .select({ type: parties.type })
@@ -7855,19 +7890,21 @@ export async function updateMemo(input: {
       if (!party || !allowed.includes(party.type))
         throw new Error("نوع الجهة المختارة لا يطابق نوع المذكرة.");
     }
-    const duplicate = await tx
-      .select({ id: memos.id })
-      .from(memos)
-      .where(
-        and(
-          eq(memos.type, memo.type),
-          eq(memos.memoNumber, input.memoNumber.trim()),
-          sql`${memos.id} <> ${input.id}`
+    if (!automaticSerial) {
+      const duplicate = await tx
+        .select({ id: memos.id })
+        .from(memos)
+        .where(
+          and(
+            eq(memos.type, memo.type),
+            eq(memos.memoNumber, memoNumber),
+            sql`${memos.id} <> ${input.id}`
+          )
         )
-      )
-      .limit(1);
-    if (duplicate.length)
-      throw new Error(`رقم المذكرة ${input.memoNumber.trim()} موجود مسبقًا.`);
+        .limit(1);
+      if (duplicate.length)
+        throw new Error(`رقم المذكرة ${memoNumber} موجود مسبقًا.`);
+    }
     const financialNumber =
       input.classification === "purchase" || input.classification === "transfer"
         ? input.memoNumber.trim()

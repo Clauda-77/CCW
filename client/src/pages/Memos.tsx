@@ -3720,6 +3720,17 @@ export default function MemosPage({
   const [outboundClassification, setOutboundClassification] = useState<
     "adjustment" | "transfer"
   >(() => (mode === "transfer" ? "transfer" : "adjustment"));
+  const draftClassification: MemoClassification = inbound
+    ? inboundEntry
+      ? "return"
+      : "purchase"
+    : transferMode
+      ? "transfer"
+      : outboundClassification;
+  const automaticSerialNumber =
+    (inbound && draftClassification === "return") ||
+    (!inbound && draftClassification === "adjustment");
+  const previousAutomaticSerialMode = useRef(automaticSerialNumber);
   const [memoNotes, setMemoNotes] = useState("");
   const [lines, setLines] = useState<Line[]>([emptyLine()]);
   const usePreview = isDevelopment && !isAuthenticated;
@@ -3760,12 +3771,15 @@ export default function MemosPage({
   const nextMemoIdPreview = trpc.memos.previewNextMemoId.useQuery(undefined, {
     enabled: usePreview,
   });
-  const nextSerialLive = trpc.memos.nextSerialNumber.useQuery(undefined, {
-    enabled: isAuthenticated,
-  });
+  const nextSerialLive = trpc.memos.nextSerialNumber.useQuery(
+    { type: kind, classification: draftClassification },
+    {
+      enabled: isAuthenticated && automaticSerialNumber,
+    }
+  );
   const nextSerialPreview = trpc.memos.previewNextSerialNumber.useQuery(
-    undefined,
-    { enabled: usePreview }
+    { type: kind, classification: draftClassification },
+    { enabled: usePreview && automaticSerialNumber }
   );
   const materialsLive = trpc.materials.list.useQuery(
     { search: materialSearch },
@@ -3922,8 +3936,14 @@ export default function MemosPage({
       setOpen(false);
       clearForm();
       await utils.memos.list.invalidate({ type: kind });
-      await utils.memos.nextSerialNumber.invalidate();
-      await utils.memos.previewNextSerialNumber.invalidate();
+      await utils.memos.nextSerialNumber.invalidate({
+        type: kind,
+        classification: draftClassification,
+      });
+      await utils.memos.previewNextSerialNumber.invalidate({
+        type: kind,
+        classification: draftClassification,
+      });
       await utils.memos.nextMemoId.invalidate();
       await utils.memos.previewNextMemoId.invalidate();
       toast.success("تم إنشاء المذكرة وترحيل حركتها إلى المخزون بنجاح.");
@@ -4030,13 +4050,6 @@ export default function MemosPage({
     if (matchingMaterials.length > 0) return;
     openQuickMaterial();
   };
-  const draftClassification: MemoClassification = inbound
-    ? inboundEntry
-      ? "return"
-      : "purchase"
-    : transferMode
-      ? "transfer"
-      : outboundClassification;
   const priceAllowed = memoClassificationHasPrice(draftClassification);
   const hasFinancialNumber = (inbound && !inboundEntry) || transferMode;
   useEffect(() => {
@@ -4085,8 +4098,6 @@ export default function MemosPage({
     if (!open) return;
     if (!canChooseWarehouse) {
       if (assignedWarehouseId) setWarehouseId(String(assignedWarehouseId));
-      if (hasFinancialNumber && nextSerialNumber)
-        setMemoNumber(current => current || nextSerialNumber);
       return;
     }
     const currentWarehouse =
@@ -4102,16 +4113,18 @@ export default function MemosPage({
       entities?.warehouses.find(warehouse => warehouse.isActive);
     if (currentWarehouse)
       setWarehouseId(current => current || String(currentWarehouse.id));
-    if (hasFinancialNumber && nextSerialNumber)
-      setMemoNumber(current => current || nextSerialNumber);
   }, [
     assignedWarehouseId,
     canChooseWarehouse,
     entities?.warehouses,
-    hasFinancialNumber,
-    nextSerialNumber,
     open,
   ]);
+  useEffect(() => {
+    if (!open || editTargetId !== null) return;
+    if (automaticSerialNumber) setMemoNumber(nextSerialNumber ?? "");
+    else if (previousAutomaticSerialMode.current) setMemoNumber("");
+    previousAutomaticSerialMode.current = automaticSerialNumber;
+  }, [automaticSerialNumber, editTargetId, nextSerialNumber, open]);
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (materialSearchEnterRef.current) {
@@ -4142,8 +4155,18 @@ export default function MemosPage({
       toast.error("أدخل رقم المذكرة واختر المستودع.");
       return;
     }
+    if (
+      automaticSerialNumber &&
+      (!/^\d+$/.test(normalizedMemoNumber) ||
+        Number(normalizedMemoNumber) < 1 ||
+        Number(normalizedMemoNumber) > 50)
+    ) {
+      toast.error("الرقم المتسلسل يجب أن يكون من 1 إلى 50.");
+      return;
+    }
     const duplicate = rows.find(
       memo =>
+        !automaticSerialNumber &&
         memo.id !== editTargetId &&
         memo.memoNumber.trim() === normalizedMemoNumber
     );
@@ -4258,6 +4281,7 @@ export default function MemosPage({
                   required
                   value={memoNumber}
                   onChange={event => setMemoNumber(event.target.value)}
+                  readOnly={automaticSerialNumber}
                   className="mt-1.5 h-9 border-[#b8ddeb]"
                 />
               </div>

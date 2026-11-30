@@ -2653,14 +2653,41 @@ export const appRouter = router({
           throw new TRPCError({ code: "FORBIDDEN" });
         return warehouseDb.listMemos(input.type);
       }),
-    nextSerialNumber: protectedProcedure.query(() =>
-      warehouseDb.getNextMemoSerialNumber()
-    ),
-    previewNextSerialNumber: publicProcedure.query(() => {
-      if (process.env.NODE_ENV === "production")
-        throw new TRPCError({ code: "FORBIDDEN" });
-      return warehouseDb.getNextMemoSerialNumber();
-    }),
+    nextSerialNumber: protectedProcedure
+      .input(
+        z.object({
+          type: z.enum(["inbound", "outbound"]),
+          classification: z.enum([
+            "purchase",
+            "adjustment",
+            "transfer",
+            "return",
+          ]),
+        })
+      )
+      .query(({ input }) =>
+        warehouseDb.getNextMemoSerialNumber(input.type, input.classification)
+      ),
+    previewNextSerialNumber: publicProcedure
+      .input(
+        z.object({
+          type: z.enum(["inbound", "outbound"]),
+          classification: z.enum([
+            "purchase",
+            "adjustment",
+            "transfer",
+            "return",
+          ]),
+        })
+      )
+      .query(({ input }) => {
+        if (process.env.NODE_ENV === "production")
+          throw new TRPCError({ code: "FORBIDDEN" });
+        return warehouseDb.getNextMemoSerialNumber(
+          input.type,
+          input.classification
+        );
+      }),
     nextMemoId: protectedProcedure.query(() => warehouseDb.getNextMemoId()),
     previewNextMemoId: publicProcedure.query(() => {
       if (process.env.NODE_ENV === "production")

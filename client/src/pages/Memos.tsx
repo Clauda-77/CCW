@@ -3701,6 +3701,7 @@ export default function MemosPage({
   );
   const materialSearchEnterRef = useRef(false);
   const [materialSearch, setMaterialSearch] = useState("");
+  const [showAllMaterials, setShowAllMaterials] = useState(false);
   const [memoGeneralSearch, setMemoGeneralSearch] = useState("");
   const [memoFinancialSearch, setMemoFinancialSearch] = useState("");
   const [memoSerialSearch, setMemoSerialSearch] = useState("");
@@ -3772,21 +3773,27 @@ export default function MemosPage({
     enabled: usePreview,
   });
   const nextSerialLive = trpc.memos.nextSerialNumber.useQuery(
-    { type: kind, classification: draftClassification },
+    { type: kind, classification: draftClassification, folderNumber },
     {
       enabled: isAuthenticated && automaticSerialNumber,
     }
   );
   const nextSerialPreview = trpc.memos.previewNextSerialNumber.useQuery(
-    { type: kind, classification: draftClassification },
+    { type: kind, classification: draftClassification, folderNumber },
     { enabled: usePreview && automaticSerialNumber }
   );
   const materialsLive = trpc.materials.list.useQuery(
-    { search: materialSearch },
+    {
+      search: materialSearch,
+      warehouseId: !inbound && warehouseId ? Number(warehouseId) : undefined,
+    },
     { enabled: isAuthenticated }
   );
   const materialsPreview = trpc.materials.previewList.useQuery(
-    { search: materialSearch },
+    {
+      search: materialSearch,
+      warehouseId: !inbound && warehouseId ? Number(warehouseId) : undefined,
+    },
     { enabled: usePreview }
   );
   const editLive = trpc.memos.details.useQuery(
@@ -3817,6 +3824,7 @@ export default function MemosPage({
       barcode: null,
       minimumStock: "0",
       isActive: true,
+      currentQuantity: "0",
     }));
   const materials = [
     ...loadedMaterials,
@@ -3830,6 +3838,46 @@ export default function MemosPage({
   const filteredMaterials = useMemo(
     () => filterMaterials(materials, { general: materialSearch }),
     [materials, materialSearch]
+  );
+  const selectableMaterials = useMemo(
+    () =>
+      inbound || showAllMaterials
+        ? filteredMaterials
+        : filteredMaterials.filter(
+            material =>
+              Number(material.currentQuantity ?? 0) > 0 ||
+              lines.some(line => Number(line.materialId) === material.id)
+          ),
+    [filteredMaterials, inbound, lines, showAllMaterials]
+  );
+  const stockErrors = useMemo(() => {
+    if (inbound) return [] as Array<{ index: number; message: string }>;
+    const requestedByMaterial = new Map<number, number>();
+    lines.forEach(line => {
+      const materialId = Number(line.materialId);
+      const quantity = Number(line.quantity.replace(",", "."));
+      if (materialId > 0 && Number.isFinite(quantity) && quantity > 0) {
+        requestedByMaterial.set(
+          materialId,
+          (requestedByMaterial.get(materialId) ?? 0) + quantity
+        );
+      }
+    });
+    return lines.flatMap((line, index) => {
+      const materialId = Number(line.materialId);
+      if (!materialId) return [];
+      const material = materials.find(item => item.id === materialId);
+      const available = Number(material?.currentQuantity ?? 0);
+      const requested = requestedByMaterial.get(materialId) ?? 0;
+      if (available <= 0)
+        return [{ index, message: `المادة «${material?.name ?? "غير معروفة"}» لا يوجد لها رصيد في المستودع المحدد.` }];
+      if (requested > available)
+        return [{ index, message: `المادة «${material?.name ?? "غير معروفة"}» رصيدها المتاح ${available}، وإجمالي المطلوب ${requested}.` }];
+      return [];
+    });
+  }, [inbound, lines, materials]);
+  const stockErrorByLine = new Map(
+    stockErrors.map(error => [error.index, error.message])
   );
   const materialQueryIsFetching = usePreview
     ? materialsPreview.isFetching
@@ -3897,6 +3945,7 @@ export default function MemosPage({
     setMemoGeneralSearch("");
     setMemoFinancialSearch("");
     setMemoSerialSearch("");
+    setShowAllMaterials(false);
     setLines([emptyLine()]);
   };
   useEffect(() => {
@@ -4141,6 +4190,10 @@ export default function MemosPage({
       toast.error("أدخل كمية موجبة صحيحة أو عشرية مثل 1 أو 3.5.");
       return;
     }
+    if (stockErrors.length > 0) {
+      toast.error(stockErrors[0].message);
+      return;
+    }
     const items = lines
       .map(line => ({
         materialId: Number(line.materialId),
@@ -4158,10 +4211,9 @@ export default function MemosPage({
     if (
       automaticSerialNumber &&
       (!/^\d+$/.test(normalizedMemoNumber) ||
-        Number(normalizedMemoNumber) < 1 ||
-        Number(normalizedMemoNumber) > 50)
+        Number(normalizedMemoNumber) < 1)
     ) {
-      toast.error("الرقم المتسلسل يجب أن يكون من 1 إلى 50.");
+      toast.error("الرقم المتسلسل يجب أن يكون رقماً موجباً.");
       return;
     }
     const duplicate = rows.find(
@@ -4282,8 +4334,16 @@ export default function MemosPage({
                   value={memoNumber}
                   onChange={event => setMemoNumber(event.target.value)}
                   readOnly={automaticSerialNumber}
+                  title={
+                    automaticSerialNumber
+                      ? "يُولّد تلقائياً حسب نوع المذكرة ورقم المجلد"
+                      : "أدخل الرقم يدوياً لهذا النوع من المذكرات"
+                  }
                   className="mt-1.5 h-9 border-[#b8ddeb]"
                 />
+                <p className="mt-1 text-[10px] text-[#4b7792]">
+                  {automaticSerialNumber ? "تلقائي حسب رقم المجلد" : "إدخال يدوي"}
+                </p>
               </div>
               <div className="bg-white/95 p-2">
                 <Label className="text-[11px] text-[#4b7792]">التاريخ</Label>
@@ -4901,6 +4961,11 @@ export default function MemosPage({
                                         })
                                       }
                                     />
+                                    {stockErrorByLine.has(index) && (
+                                      <p className="mt-1 max-w-[220px] text-xs font-semibold text-destructive">
+                                        {stockErrorByLine.get(index)}
+                                      </p>
+                                    )}
                                   </td>
                                   {priceAllowed && (
                                     <td className="px-3 py-2">
@@ -4989,9 +5054,21 @@ export default function MemosPage({
                           إنشاء مادة جديدة
                         </Button>
                       )}
+                      {!inbound && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          onClick={() => setShowAllMaterials(value => !value)}
+                          className="mt-1 h-8 w-full text-xs text-[#07518e]"
+                        >
+                          {showAllMaterials
+                            ? "عرض المواد ذات الرصيد فقط"
+                            : "عرض كل المواد (مع التحقق من الرصيد)"}
+                        </Button>
+                      )}
                     </div>
                     <div className="min-h-0 flex-1 overflow-auto p-2">
-                      {filteredMaterials.map(material => (
+                      {selectableMaterials.map(material => (
                         <button
                           key={material.id}
                           type="button"
@@ -5085,7 +5162,7 @@ export default function MemosPage({
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredMaterials.map(material => (
+                  {selectableMaterials.map(material => (
                     <tr
                       key={material.id}
                       tabIndex={0}

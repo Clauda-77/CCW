@@ -2181,7 +2181,8 @@ const withRoles = (...roles: WarehouseRole[]) =>
   protectedProcedure.use(({ ctx, next }) => {
     const currentRole = String(ctx.user?.role ?? "").trim().toLowerCase();
     const allowedRoles = roles.map(role => String(role).trim().toLowerCase());
-    if (!ctx.user || !allowedRoles.includes(currentRole)) {
+    // المدير يمتلك كل صلاحيات النظام، حتى لو أضيف إجراء جديد إلى دور محدد لاحقاً.
+    if (!ctx.user || (currentRole !== "admin" && !allowedRoles.includes(currentRole))) {
       throw new TRPCError({
         code: "FORBIDDEN",
         message: "لا تملك الصلاحية المطلوبة لتنفيذ هذه العملية.",
@@ -2663,10 +2664,15 @@ export const appRouter = router({
             "transfer",
             "return",
           ]),
+          folderNumber: z.string().trim().max(64).optional(),
         })
       )
       .query(({ input }) =>
-        warehouseDb.getNextMemoSerialNumber(input.type, input.classification)
+        warehouseDb.getNextMemoSerialNumber(
+          input.type,
+          input.classification,
+          input.folderNumber
+        )
       ),
     previewNextSerialNumber: publicProcedure
       .input(
@@ -2678,6 +2684,7 @@ export const appRouter = router({
             "transfer",
             "return",
           ]),
+          folderNumber: z.string().trim().max(64).optional(),
         })
       )
       .query(({ input }) => {
@@ -2685,7 +2692,8 @@ export const appRouter = router({
           throw new TRPCError({ code: "FORBIDDEN" });
         return warehouseDb.getNextMemoSerialNumber(
           input.type,
-          input.classification
+          input.classification,
+          input.folderNumber
         );
       }),
     nextMemoId: protectedProcedure.query(() => warehouseDb.getNextMemoId()),
@@ -3185,11 +3193,16 @@ export const appRouter = router({
           .object({
             search: z.string().max(160).optional(),
             limit: z.number().int().min(1).max(5000).optional(),
+            warehouseId: z.number().int().positive().optional(),
           })
           .optional()
       )
       .query(({ input }) =>
-        warehouseDb.listMaterials(input?.search, input?.limit ?? 5000)
+        warehouseDb.listMaterials(
+          input?.search,
+          input?.limit ?? 5000,
+          input?.warehouseId
+        )
       ),
     previewList: publicProcedure
       .input(
@@ -3197,13 +3210,18 @@ export const appRouter = router({
           .object({
             search: z.string().max(160).optional(),
             limit: z.number().int().min(1).max(5000).optional(),
+            warehouseId: z.number().int().positive().optional(),
           })
           .optional()
       )
       .query(({ input }) => {
         if (process.env.NODE_ENV === "production")
           throw new TRPCError({ code: "FORBIDDEN" });
-        return warehouseDb.listMaterials(input?.search, input?.limit ?? 5000);
+        return warehouseDb.listMaterials(
+          input?.search,
+          input?.limit ?? 5000,
+          input?.warehouseId
+        );
       }),
     create: administratorProcedure
       .input(

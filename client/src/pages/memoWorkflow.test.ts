@@ -202,6 +202,16 @@ describe("تجربة قوائم التبويبات والمذكرة", () => {
     expect(memoSource).toContain("utils.memos.nextSerialNumber.invalidate()");
   });
 
+  it("يربط الرقم التلقائي برقم المجلد ويفصل الإدخال اليدوي عن التلقائي", () => {
+    expect(memoSource).toContain("folderNumber: folderNumber");
+    expect(memoSource).toContain("تلقائي حسب رقم المجلد");
+    expect(memoSource).toContain("إدخال يدوي");
+    expect(dbSource).toContain("getNextMemoSerialNumber(");
+    expect(dbSource).toContain("eq(memos.folderNumber, normalizedFolder)");
+    expect(dbSource).toContain("رقم المجلد مطلوب للمذكرات ذات الرقم التسلسلي التلقائي");
+    expect(routerSource).toContain("folderNumber: z.string().trim().max(64).optional()");
+  });
+
   it("يوفر بحث الجهة وإضافتها من رأس المذكرة ثم يختارها تلقائيًا", () => {
     expect(memoSource).toContain("MemoPartyPicker");
     ["بحث واختيار جهة أو مورد", "handleSearchKeyDown", "إضافة جهة جديدة باسم", "limit: 500", "trpc.entities.listParties.useQuery", "trpc.entities.createParty.useMutation", "تمت إضافة الجهة واختيارها للمذكرة."].forEach(label => expect(partyPickerSource).toContain(label));

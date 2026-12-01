@@ -6604,7 +6604,11 @@ export async function getWarehouseDashboard() {
   };
 }
 
-export async function listMaterials(search = "", limit = 60) {
+export async function listMaterials(
+  search = "",
+  limit = 60,
+  warehouseId?: number
+) {
   const db = await getDb();
   if (!db) return [];
   const columns = {
@@ -6639,12 +6643,13 @@ export async function listMaterials(search = "", limit = 60) {
       onHandQuantity: inventoryBalances.onHandQuantity,
     })
     .from(inventoryBalances)
-    .where(
+    .where(and(
       inArray(
         inventoryBalances.materialId,
         materialRows.map(row => row.id)
-      )
-    );
+      ),
+      ...(warehouseId ? [eq(inventoryBalances.warehouseId, warehouseId)] : [])
+    ));
   const currentQuantities = new Map<number, number>();
   for (const balance of balanceRows) {
     currentQuantities.set(
@@ -7311,6 +7316,8 @@ const legacyMemoClassification = (
   notes?: string | null
 ): MemoClassification => {
   const value = notes ?? "";
+  const marker = value.match(/__memo_classification:(purchase|adjustment|transfer|return)__/i);
+  if (marker) return marker[1].toLowerCase() as MemoClassification;
   if (type === "outbound")
     return /تركيب|تنسيق|تحويل/.test(value) ? "transfer" : "adjustment";
   return /إدخال مواد قديمة|إرجاع|مرتجع/.test(value) ? "return" : "purchase";
@@ -7543,22 +7550,24 @@ export async function getMemoReconciliation(memoId: number) {
 
 export async function getNextMemoSerialNumber(
   type: "inbound" | "outbound",
-  classification: MemoClassification
+  classification: MemoClassification,
+  folderNumber?: string
 ) {
   const db = await getDb();
   if (!db) return "1";
+  const normalizedFolder = folderNumber?.trim();
+  if (!normalizedFolder) return "1";
   const rows = await db
     .select({ memoNumber: memos.memoNumber, notes: memos.notes })
     .from(memos)
-    .where(eq(memos.type, type))
-    .orderBy(desc(memos.id));
-  const previous = rows.find(
-    row => legacyMemoClassification(type, row.notes) === classification
-  );
-  const previousSerial = Number(previous?.memoNumber);
-  if (!Number.isInteger(previousSerial) || previousSerial < 1 || previousSerial > 50)
-    return "1";
-  return String(previousSerial === 50 ? 1 : previousSerial + 1);
+    .where(
+      and(eq(memos.type, type), eq(memos.folderNumber, normalizedFolder))
+    );
+  const serials = rows
+    .filter(row => legacyMemoClassification(type, row.notes) === classification)
+    .map(row => Number(row.memoNumber))
+    .filter(serial => Number.isInteger(serial) && serial > 0);
+  return String((serials.length ? Math.max(...serials) : 0) + 1);
 }
 
 export async function getNextMemoId() {
@@ -7640,12 +7649,25 @@ export async function createMemo(input: {
     const status = "approved" as const;
     const postedAt = new Date();
     const memoNumber = input.memoNumber.trim();
+    const folderNumber = input.folderNumber?.trim() || "";
     const automaticSerial = usesAutomaticSerial(input.type, input.classification);
-    if (
-      automaticSerial &&
-      (!/^\d+$/.test(memoNumber) || Number(memoNumber) < 1 || Number(memoNumber) > 50)
-    )
-      throw new Error("الرقم المتسلسل يجب أن يكون من 1 إلى 50.");
+    if (automaticSerial && !folderNumber)
+      throw new Error("رقم المجلد مطلوب للمذكرات ذات الرقم التسلسلي التلقائي.");
+    if (automaticSerial && (!/^\d+$/.test(memoNumber) || Number(memoNumber) < 1))
+      throw new Error("الرقم المتسلسل يجب أن يكون رقماً موجباً.");
+    if (automaticSerial) {
+      const previousRows = await tx
+        .select({ memoNumber: memos.memoNumber, notes: memos.notes })
+        .from(memos)
+        .where(and(eq(memos.type, input.type), eq(memos.folderNumber, folderNumber)));
+      const previousSerials = previousRows
+        .filter(row => legacyMemoClassification(input.type, row.notes) === input.classification)
+        .map(row => Number(row.memoNumber))
+        .filter(serial => Number.isInteger(serial) && serial > 0);
+      const expectedSerial = (previousSerials.length ? Math.max(...previousSerials) : 0) + 1;
+      if (Number(memoNumber) !== expectedSerial)
+        throw new Error(`الرقم التسلسلي التالي لهذا المجلد هو ${expectedSerial}. حدّث النموذج ثم حاول مرة أخرى.`);
+    }
     if (input.partyId) {
       const [party] = await tx
         .select({ type: parties.type })
@@ -7686,14 +7708,14 @@ export async function createMemo(input: {
       reviewedAt: postedAt,
       warehouseId: input.warehouseId,
       partyId: input.partyId ?? null,
-      folderNumber: input.folderNumber?.trim() || null,
+      folderNumber: folderNumber || null,
       orderNumber: input.orderNumber?.trim() || null,
       orderDate: input.orderDate ?? null,
       invoiceNumber: input.invoiceNumber?.trim() || null,
       invoiceDate: input.invoiceDate ?? null,
       referenceNumber: financialNumber,
       memoDate: input.memoDate,
-      notes: input.notes?.trim() || null,
+      notes: `__memo_classification:${input.classification}__${input.notes?.trim() ? ` ${input.notes.trim()}` : ""}`,
       createdBy: input.createdBy,
     });
     const memoId = Number(result[0].insertId);
@@ -7726,8 +7748,17 @@ export async function createMemo(input: {
       if (
         input.type === "outbound" &&
         (!balance || Number(balance.onHandQuantity) < quantity)
-      )
-        throw new Error("لا يتوفر رصيد كافٍ لإنشاء المذكرة لإحدى المواد.");
+      ) {
+        const [material] = await tx
+          .select({ name: materials.name, code: materials.code })
+          .from(materials)
+          .where(eq(materials.id, item.materialId))
+          .limit(1);
+        const available = Number(balance?.onHandQuantity ?? 0);
+        throw new Error(
+          `لا يتوفر رصيد كافٍ للمادة «${material?.name ?? `#${item.materialId}`}» (الرمز ${material?.code ?? item.materialId}). المتاح: ${available}، المطلوب: ${quantity}.`
+        );
+      }
       if (balance) {
         const updatedQuantity =
           input.type === "inbound"
@@ -7870,11 +7901,11 @@ export async function updateMemo(input: {
     if (!memo) throw new Error("المذكرة غير موجودة.");
     const automaticSerial = usesAutomaticSerial(memo.type, input.classification);
     const memoNumber = input.memoNumber.trim();
-    if (
-      automaticSerial &&
-      (!/^\d+$/.test(memoNumber) || Number(memoNumber) < 1 || Number(memoNumber) > 50)
-    )
-      throw new Error("الرقم المتسلسل يجب أن يكون من 1 إلى 50.");
+    const folderNumber = input.folderNumber?.trim() || "";
+    if (automaticSerial && !folderNumber)
+      throw new Error("رقم المجلد مطلوب للمذكرات ذات الرقم التسلسلي التلقائي.");
+    if (automaticSerial && (!/^\d+$/.test(memoNumber) || Number(memoNumber) < 1))
+      throw new Error("الرقم المتسلسل يجب أن يكون رقماً موجباً.");
     if (input.partyId) {
       const [party] = await tx
         .select({ type: parties.type })
@@ -7942,14 +7973,14 @@ export async function updateMemo(input: {
         memoNumber: input.memoNumber.trim(),
         warehouseId: input.warehouseId,
         partyId: input.partyId ?? null,
-        folderNumber: input.folderNumber?.trim() || null,
+        folderNumber: folderNumber || null,
         orderNumber: input.orderNumber?.trim() || null,
         orderDate: input.orderDate ?? null,
         invoiceNumber: input.invoiceNumber?.trim() || null,
         invoiceDate: input.invoiceDate ?? null,
         referenceNumber: financialNumber,
         memoDate: input.memoDate,
-        notes: input.notes?.trim() || null,
+        notes: `__memo_classification:${input.classification}__${input.notes?.trim() ? ` ${input.notes.trim()}` : ""}`,
       })
       .where(eq(memos.id, input.id));
     await tx.delete(memoItems).where(eq(memoItems.memoId, input.id));
@@ -7979,8 +8010,17 @@ export async function updateMemo(input: {
         )
         .limit(1)
         .for("update");
-      if (memo.type === "outbound" && (!balance || Number(balance.onHandQuantity) < quantity))
-        throw new Error("لا يتوفر رصيد كافٍ لإنشاء التعديل لإحدى المواد.");
+      if (memo.type === "outbound" && (!balance || Number(balance.onHandQuantity) < quantity)) {
+        const [material] = await tx
+          .select({ name: materials.name, code: materials.code })
+          .from(materials)
+          .where(eq(materials.id, item.materialId))
+          .limit(1);
+        const available = Number(balance?.onHandQuantity ?? 0);
+        throw new Error(
+          `لا يتوفر رصيد كافٍ للمادة «${material?.name ?? `#${item.materialId}`}» (الرمز ${material?.code ?? item.materialId}). المتاح: ${available}، المطلوب: ${quantity}.`
+        );
+      }
       if (balance) {
         const updatedQuantity = memo.type === "inbound"
           ? sql`${inventoryBalances.onHandQuantity} + ${quantity}`

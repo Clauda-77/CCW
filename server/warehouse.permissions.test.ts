@@ -39,6 +39,13 @@ describe("warehouse role procedures", () => {
     await expect(caller.warehouse.memoReviewAccess()).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
 
+  it("allows the administrator through every role procedure", async () => {
+    const admin = appRouter.createCaller(createContext("admin"));
+    await expect(admin.warehouse.memoReviewAccess()).resolves.toEqual({ permitted: true });
+    await expect(admin.warehouse.memoEntryAccess()).resolves.toEqual({ permitted: true });
+    await expect(admin.warehouse.stockAccess()).resolves.toEqual({ permitted: true });
+  });
+
   it("allows a data-entry operator to access memo entry actions", async () => {
     const caller = appRouter.createCaller(createContext("data_entry"));
     await expect(caller.warehouse.memoEntryAccess()).resolves.toEqual({ permitted: true });

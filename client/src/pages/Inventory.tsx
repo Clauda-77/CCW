@@ -2904,14 +2904,14 @@ export default function InventoryPage({
                     onClick={() => printReport("inbound")}
                   >
                     <FileDown className="ml-2 h-4 w-4" />
-                    بطاقة الإدخالات لكل المواد
+                    يومية الإدخالات  
                   </Button>
                   <Button
                     variant="outline"
                     onClick={() => printReport("outbound")}
                   >
                     <FileDown className="ml-2 h-4 w-4" />
-                    بطاقة الإخراجات لكل المواد
+                    يومية الإخراجات  
                   </Button>
                   <Button
                     variant="outline"

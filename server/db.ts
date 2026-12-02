@@ -6980,7 +6980,8 @@ export async function createWarehouse(
   input: {
     code: string;
     name: string;
-    kind: "central" | "branch" | "storage";
+    // kind: "central" | "branch" | "storage";
+    kind: "central" | "branch" | "storage" | null;
     notes?: string;
   },
   actorId: number
@@ -7002,7 +7003,7 @@ export async function createWarehouse(
       entityType: "warehouse",
       entityId: id,
       entityLabel: input.name.trim(),
-      details: `إضافة مستودع جديد: الرمز ${input.code.trim()}؛ النوع ${input.kind}.`,
+      details: `إضافة مستودع جديد: الرمز ${input.code.trim()}؛النوع  ${input.kind ?? "غير محدد"}`,
     });
     return { success: true as const, id };
   });
@@ -7013,7 +7014,8 @@ export async function updateWarehouse(
   input: {
     code: string;
     name: string;
-    kind: "central" | "branch" | "storage";
+    // kind: "central" | "branch" | "storage";
+    kind: "central" | "branch" | "storage" | null;
     notes?: string;
   },
   actorId: number
@@ -7036,7 +7038,7 @@ export async function updateWarehouse(
       entityType: "warehouse",
       entityId: id,
       entityLabel: input.name.trim(),
-      details: `تعديل المستودع: الرمز ${input.code.trim()}؛ النوع ${input.kind}.`,
+      details: `تعديل المستودع: الرمز ${input.code.trim()}؛النوع ${input.kind ?? "غير محدد"}.`,
     });
     return { success: true as const };
   });

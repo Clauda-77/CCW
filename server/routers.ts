@@ -2522,7 +2522,8 @@ export const appRouter = router({
         z.object({
           code: z.string().trim().min(1).max(64),
           name: z.string().trim().min(1).max(255),
-          kind: z.enum(["central", "branch", "storage"]),
+          // kind: z.enum(["central", "branch", "storage"]),
+          kind: z.enum(["central", "branch", "storage"]).nullable(),
           notes: z.string().trim().max(5000).optional(),
         })
       )
@@ -2535,7 +2536,8 @@ export const appRouter = router({
           id: z.number().int().positive(),
           code: z.string().trim().min(1).max(64),
           name: z.string().trim().min(1).max(255),
-          kind: z.enum(["central", "branch", "storage"]),
+          // kind: z.enum(["central", "branch", "storage"]),
+          kind: z.enum(["central", "branch", "storage"]).nullable(),
           notes: z.string().trim().max(5000).optional(),
         })
       )

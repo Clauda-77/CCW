@@ -1,7 +1,8 @@
- import { openPrintWindow } from "./printWindow";
+import { openPrintWindow } from "./printWindow";
 import { displayCode } from "./displayCode";
 import { classifyMemo } from "@shared/memoClassification";
 import { formatPrintNumber } from "@/lib/printNumber";
+import { MEMO_PRINT_ROWS_PER_PAGE } from "@shared/memoSerial";
 
 type MemoPrintItem = {
   code: string;
@@ -296,8 +297,31 @@ export function buildMemoPrintHtml(memo: PrintableMemo) {
     return `<table class="official-table"><colgroup>${columns}</colgroup><thead><tr><th rowspan="2" class="serial-column-title">الرقم<br/>المتسلسل</th><th colspan="4">المادة</th><th rowspan="2">${quantityTitle}</th>${priceHeaders}<th rowspan="2">${isPurchase ? "رقم البطاقة" : "رقم بطاقة<br/>المواد"}</th><th rowspan="2">ملاحظات</th></tr><tr><th>رمزها</th><th>اسمها</th><th>أوصافها</th><th>وحدتها</th></tr></thead><tbody>${body}</tbody></table>`;
   };
 
-  const renderHeader = () =>
-    `<header class="memo-header" ${isTransfer || inbound || isDelivery ? `style="position:relative;min-height:${inbound && !isPurchase ? "36mm" : "26mm"}"` : ""}><section class="government"><div class="government-lines">الجمهورية العربية السورية<span>وزارة المالية</span></div></section><section class="memo-title"><h1>${title}</h1>${isTransfer || !inbound || isEntry || isPurchase ? "" : "<p>مركز الحاسب</p>"}</section><section class="memo-meta${isDelivery || isEntry || isPurchase ? " delivery-meta" : ""}" ${isTransfer || inbound || isDelivery ? 'style="position:absolute;left:0;top:0;width:48mm;text-align:right;direction:rtl"' : ""}>${isTransfer ? `<p>نموذج مستودع رقم ( ٤ )</p><p style="display:flex;align-items:baseline;gap:2ch;white-space:nowrap"><span>رقم المجلد</span><span>${escapeHtml(memo.folderNumber)}</span></p><p style="display:flex;align-items:baseline;gap:2ch;white-space:nowrap"><span>رقم المتسلسل</span><span>${escapeHtml(memo.memoNumber)}</span></p>` : inbound ? isPurchase ? `<p>نموذج مستودع رقم ( ٣ )</p><p style="display:flex;align-items:baseline;gap:2ch;white-space:nowrap"><span>رقم الجلد</span><span>${escapeHtml(memo.folderNumber)}</span></p>` : `<p>نموذج مستودع رقم ( ٦ )</p><p style="display:flex;align-items:baseline;gap:2ch;white-space:nowrap"><span>رقم المجلد</span><span>${escapeHtml(memo.folderNumber)}</span></p><p style="display:flex;align-items:baseline;gap:2ch;white-space:nowrap"><span>${isEntry ? "الرقم المتسلسل" : "رقم المحضر"}</span><span>${escapeHtml(memo.memoNumber)}</span></p><p style="display:flex;align-items:baseline;gap:2ch;white-space:nowrap"><span>التاريخ</span><span>${memoDate ? escapeHtml(memoDate) : "/&nbsp;&nbsp;/&nbsp;&nbsp;20"}</span></p>` : `<p>نموذج مستودع رقم ( ٦ )</p><p style="display:flex;align-items:baseline;gap:2ch;white-space:nowrap"><span>رقم المجلد</span><span>${escapeHtml(memo.folderNumber)}</span></p><p style="display:flex;align-items:baseline;gap:2ch;white-space:nowrap"><span>الرقم المتسلسل</span><span>${escapeHtml(memo.memoNumber)}</span></p><p style="display:flex;align-items:baseline;gap:2ch;white-space:nowrap"><span>التاريخ</span><span>${memoDate ? escapeHtml(memoDate) : "/&nbsp;&nbsp;/&nbsp;&nbsp;200"}</span></p>`}</section></header>`;
+  const pageSerialNumber = (pageIndex: number) => {
+    const normalizedStart = memo.memoNumber
+      .trim()
+      .replace(/[٠-٩۰-۹]/g, digit => {
+        const code = digit.charCodeAt(0);
+        return String(code >= 0x06f0 ? code - 0x06f0 : code - 0x0660);
+      });
+    if (!/^\d+$/.test(normalizedStart)) return memo.memoNumber;
+
+    const start = Number(normalizedStart);
+    if (!Number.isSafeInteger(start)) return memo.memoNumber;
+
+    const incremented = String(start + pageIndex);
+    if (/[٠-٩]/.test(memo.memoNumber))
+      return incremented.replace(/\d/g, digit =>
+        String.fromCharCode(0x0660 + Number(digit))
+      );
+    if (/[۰-۹]/.test(memo.memoNumber))
+      return incremented.replace(/\d/g, digit =>
+        String.fromCharCode(0x06f0 + Number(digit))
+      );
+    return incremented;
+  };
+  const renderHeader = (pageIndex: number) =>
+    `<header class="memo-header" ${isTransfer || inbound || isDelivery ? `style="position:relative;min-height:${inbound && !isPurchase ? "36mm" : "26mm"}"` : ""}><section class="government"><div class="government-lines">الجمهورية العربية السورية<span>وزارة المالية</span></div></section><section class="memo-title"><h1>${title}</h1>${isTransfer || !inbound || isEntry || isPurchase ? "" : "<p>مركز الحاسب</p>"}</section><section class="memo-meta${isDelivery || isEntry || isPurchase ? " delivery-meta" : ""}" ${isTransfer || inbound || isDelivery ? 'style="position:absolute;left:0;top:0;width:48mm;text-align:right;direction:rtl"' : ""}>${isTransfer ? `<p>نموذج مستودع رقم ( ٤ )</p><p style="display:flex;align-items:baseline;gap:2ch;white-space:nowrap"><span>رقم المجلد</span><span>${escapeHtml(memo.folderNumber)}</span></p><p style="display:flex;align-items:baseline;gap:2ch;white-space:nowrap"><span>رقم المتسلسل</span><span>${escapeHtml(pageSerialNumber(pageIndex))}</span></p>` : inbound ? isPurchase ? `<p>نموذج مستودع رقم ( ٣ )</p><p style="display:flex;align-items:baseline;gap:2ch;white-space:nowrap"><span>رقم الجلد</span><span>${escapeHtml(memo.folderNumber)}</span></p><p style="display:flex;align-items:baseline;gap:2ch;white-space:nowrap"><span>الرقم المتسلسل</span><span>${escapeHtml(pageSerialNumber(pageIndex))}</span></p>` : `<p>نموذج مستودع رقم ( ٦ )</p><p style="display:flex;align-items:baseline;gap:2ch;white-space:nowrap"><span>رقم المجلد</span><span>${escapeHtml(memo.folderNumber)}</span></p><p style="display:flex;align-items:baseline;gap:2ch;white-space:nowrap"><span>${isEntry ? "الرقم المتسلسل" : "رقم المحضر"}</span><span>${escapeHtml(pageSerialNumber(pageIndex))}</span></p><p style="display:flex;align-items:baseline;gap:2ch;white-space:nowrap"><span>التاريخ</span><span>${memoDate ? escapeHtml(memoDate) : "/&nbsp;&nbsp;/&nbsp;&nbsp;20"}</span></p>` : `<p>نموذج مستودع رقم ( ٦ )</p><p style="display:flex;align-items:baseline;gap:2ch;white-space:nowrap"><span>رقم المجلد</span><span>${escapeHtml(memo.folderNumber)}</span></p><p style="display:flex;align-items:baseline;gap:2ch;white-space:nowrap"><span>الرقم المتسلسل</span><span>${escapeHtml(pageSerialNumber(pageIndex))}</span></p><p style="display:flex;align-items:baseline;gap:2ch;white-space:nowrap"><span>التاريخ</span><span>${memoDate ? escapeHtml(memoDate) : "/&nbsp;&nbsp;/&nbsp;&nbsp;200"}</span></p>`}</section></header>`;
   const renderFooter = () =>
     !inbound && !showPrices && !isTransfer
       ? `<footer class="memo-footer delivery-footer"><p class="delivery-condition">تم تسليم المواد المبينة أعلاه فقط ............. أفلام وهي: بحالة جيدة ومطابقة للمواصفات المحددة في طلب المواد / فاتورة بيع</p><p class="delivery-reference-number">رقم /&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;/&nbsp;&nbsp;تاريخ&nbsp;&nbsp;/&nbsp;&nbsp;&nbsp;&nbsp;/&nbsp;&nbsp;20</p><section class="delivery-recipient"><strong>المستلم :</strong><p>الاسم :</p><p>التوقيع :</p></section><hr class="delivery-divider"/><p class="delivery-stock-note">تم تسجيل المواد المسلمة المشار إليها أعلاه في بطاقات المستودع بتاريخ&nbsp;&nbsp;&nbsp;&nbsp;/&nbsp;&nbsp;&nbsp;/&nbsp;&nbsp;20</p><section class="delivery-storekeeper"><strong>أمين المستودع :</strong><p>الاسم :</p><p>التوقيع :</p></section></footer>`
@@ -309,7 +333,7 @@ export function buildMemoPrintHtml(memo: PrintableMemo) {
       ? `<footer class="memo-footer purchase-footer" style="font-size:15px;line-height:1.6"><p style="margin:2mm 0">فقط كمية وقدرها ....................................................... وقيمتها مبلغ ....................................................</p><p style="margin:2mm 0">تم استلام المواد المبينة أعلاه وفقاً للمواصفات المحددة في ........................................ رقم&nbsp;&nbsp;(${purchaseInvoiceNumber})&nbsp;&nbsp;تاريخ&nbsp;&nbsp;${purchaseInvoiceDate}</p><p style="margin:2mm 0">ويجري استلامها في .................................... وتم تسجيلها في بطاقات المستودع المشار إليها</p><section class="signature-area purchase-signature-area" style="grid-template-columns:1fr 1fr;direction:ltr;gap:0;margin:8mm auto 0;width:64%"><div class="storekeeper" style="text-align:right;direction:rtl"><p>أمين المستودع المستلم</p><p>الاسم:</p><p>التوقيع:</p></div><div class="recipient" style="text-align:right;direction:rtl"><p>المسلم</p><p>الاسم:</p><p>التوقيع:</p></div></section></footer>`
       : `<footer class="memo-footer"><div class="total-line"><strong>قيمة مجموعها :</strong><span>${showPrices ? escapeHtml(formatPrintNumber(memo.items.reduce((sum, item) => sum + Number(item.quantity || 0) * Number(item.unitPrice || 0), 0) || "")) : ""}</span></div><p>${footerAction} :</p><p>تم تسجيل المواد المبينة أعلاه في بطاقات المستودع أصولاً</p><p>وتم تسجيلها في بطاقات المستودع أصولاً</p><section class="signature-area"><div class="storekeeper"><p>أمين المستودع</p><p>الاسم :</p><p>التوقيع :</p></div><div class="recipient"><p>${recipientLabel} :</p><p>الاسم :</p><p>الوظيفة :</p><p>التوقيع :</p></div></section></footer>`;
 
-  const rowsPerPage = 11;
+  const rowsPerPage = MEMO_PRINT_ROWS_PER_PAGE;
   const pageItems = Array.from(
     { length: Math.max(1, Math.ceil(memo.items.length / rowsPerPage)) },
     (_, pageIndex) =>
@@ -329,7 +353,7 @@ export function buildMemoPrintHtml(memo: PrintableMemo) {
             ? `<p class="memo-intro">إن المواد المذكورة أدناه ${partyPhrase}&nbsp;&nbsp;${escapeHtml(memo.partyName)}</p><p class="memo-reference">بموجب ${referenceLabel}&nbsp;&nbsp;${escapeHtml(memo.referenceNumber || "")}&nbsp;&nbsp;تاريخ&nbsp;&nbsp;${escapeHtml(memoDate)}<br/>وبموجب رقم الطلب&nbsp;&nbsp;${escapeHtml(memo.orderNumber)}&nbsp;&nbsp;تاريخ&nbsp;&nbsp;${escapeHtml(orderDate)}</p>`
             : `<p class="memo-intro delivery-intro">تم تسليم المواد المذكورة إلى ${escapeHtml(memo.partyName?.trim() || "............................")}</p><p class="memo-reference delivery-reference">بموجب طلب مواد رقم&nbsp;&nbsp;${escapeHtml(memo.orderNumber?.trim() || "................................................")}&nbsp;&nbsp;تاريخ&nbsp;&nbsp;${memo.orderDate ? escapeHtml(dateValue(memo.orderDate)) : "/&nbsp;&nbsp;/&nbsp;&nbsp;200"}<br/>بموجب الفاتورة رقم&nbsp;&nbsp;(${deliveryInvoiceNumber})&nbsp;&nbsp;تاريخ&nbsp;&nbsp;${deliveryInvoiceDate}</p>`
         : "";
-      return `<main class="memo-sheet${isTransfer ? " transfer-memo" : ""} ${isFirst ? "memo-first-page" : "memo-continuation-page"}">${renderHeader()}${intro}${renderTable(items, pageIndex * rowsPerPage)}${renderFooter()}</main>`;
+      return `<main class="memo-sheet${isTransfer ? " transfer-memo" : ""} ${isFirst ? "memo-first-page" : "memo-continuation-page"}">${renderHeader(pageIndex)}${intro}${renderTable(items, pageIndex * rowsPerPage)}${renderFooter()}</main>`;
     })
     .join("");
 

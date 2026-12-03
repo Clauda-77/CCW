@@ -91,6 +91,20 @@ describe("معاينة وطباعة المذكرات الرسمية", () => {
     expect(pages[1]).not.toContain("مادة 12");
     expect(pages[2]).not.toContain("مادة 11");
     expect(pages[2]).toContain("مادة 12");
+    write.mockClear();
+    printMemo({
+      type: "inbound",
+      classification: "purchase",
+      memoNumber: "٢٥",
+      memoDate: "2026-07-29",
+      warehouseName: "المستودع المركزي",
+      items,
+    });
+    const arabicPages = String(write.mock.calls.at(-1)?.[0] ?? "").split(
+      '<main class="memo-sheet'
+    );
+    expect(arabicPages[1]).toContain('<span>الرقم المتسلسل</span><span>٢٥</span>');
+    expect(arabicPages[2]).toContain('<span>الرقم المتسلسل</span><span>٢٦</span>');
     const totalRows = Array.from(
       html.matchAll(/<tr class="memo-total-row"[\s\S]*?<\/tr>/g),
       match => match[0]

@@ -1,4 +1,4 @@
-import { openPrintWindow } from "./printWindow";
+ import { openPrintWindow } from "./printWindow";
 import { displayCode } from "./displayCode";
 import { classifyMemo } from "@shared/memoClassification";
 import { formatPrintNumber } from "@/lib/printNumber";
@@ -99,6 +99,10 @@ export function buildMemoPrintHtml(memo: PrintableMemo) {
   const entryInvoiceNumber = memo.invoiceNumber?.trim()
     ? escapeHtml(memo.invoiceNumber)
     : "";
+  const deliveryInvoiceNumber = memo.invoiceNumber?.trim()
+    ? escapeHtml(memo.invoiceNumber)
+    : "................................";
+  const deliveryInvoiceDate = invoiceDate || "/&nbsp;&nbsp;/&nbsp;&nbsp;20";
   const purchaseMemoDate = memoDate || "/&nbsp;&nbsp;/&nbsp;&nbsp;20";
   const purchasePartyName = memo.partyName?.trim() ? escapeHtml(memo.partyName) : "";
   const purchaseInvoiceNumber = entryInvoiceNumber;
@@ -130,20 +134,24 @@ export function buildMemoPrintHtml(memo: PrintableMemo) {
   const generalMemoNotes =
     memoNoteParts.length >= 3 ? memoNoteParts.slice(2).join(" — ") : "";
 
+  const blankRow = (columnCount: number) =>
+    `<tr>${Array.from({ length: columnCount }, () => "<td></td>").join("")}</tr>`;
+
   const renderRows = (items: MemoPrintItem[], offset: number) =>
-    items
-      .map((item, index) => {
-        const lineTotal =
-          Number(item.quantity || 0) * Number(item.unitPrice || 0);
+    Array.from({ length: 11 }, (_, index) => {
+      const item = items[index];
+      if (!item) return blankRow(8);
+      const lineTotal =
+        Number(item.quantity || 0) * Number(item.unitPrice || 0);
 
-        const description = item.notes?.trim() || item.description || "";
+      const description = item.notes?.trim() || item.description || "";
 
-        const cardNumber = item.cardNumber || "";
+      const cardNumber = item.cardNumber || "";
 
-        const generalNotes =
-          offset === 0 && index === 0 ? generalMemoNotes : "";
+      const generalNotes =
+        offset === 0 && index === 0 ? generalMemoNotes : "";
 
-        return `<tr>
+      return `<tr>
         <td>${offset + index + 1}</td>
         <td>${escapeHtml(displayCode(item.code))}</td>
         <td class="item-name">${escapeHtml(item.name)}</td>
@@ -159,8 +167,7 @@ export function buildMemoPrintHtml(memo: PrintableMemo) {
         <td>${escapeHtml(cardNumber)}</td>
         <td>${escapeHtml(generalNotes)}</td>
       </tr>`;
-      })
-      .join("");
+    }).join("");
 
   const renderPriceGridCell = (
     value: string | number | null | undefined,
@@ -181,7 +188,7 @@ export function buildMemoPrintHtml(memo: PrintableMemo) {
   };
 
   const renderTransferTable = (items: MemoPrintItem[], offset: number) => {
-    const rows = Array.from({ length: 11 }, (_, index) => {
+    const itemRows = Array.from({ length: 11 }, (_, index) => {
       const item = items[index];
       const serial = item ? String(offset + index + 1) : "";
       const name = item ? escapeHtml(item.name) : "";
@@ -211,6 +218,17 @@ export function buildMemoPrintHtml(memo: PrintableMemo) {
     }).join("");
     //<colgroup><col style="width:4%"/><col style="width:13%"/><col style="width:7%"/><col style="width:13%"/><col style="width:6%"/><col style="width:6%"/><col style="width:7%"/><col style="width:8%"/><col style="width:8%"/><col style="width:4%"/><col style="width:12%"/><col style="width:12%"/><col style="width:6%"/><col style="width:6%"/><col style="width:7%"/></colgroup>
 
+    const pagePriceTotal = items.reduce(
+      (sum, item) => sum + Number(item.unitPrice || 0),
+      0
+    );
+    const pageValueTotal = items.reduce(
+      (sum, item) =>
+        sum + Number(item.quantity || 0) * Number(item.unitPrice || 0),
+      0
+    );
+    const totalRow = `<tr class="memo-total-row" style="font-weight:700"><td colspan="7">المجموع</td>${renderPriceGridCell(pagePriceTotal || "", 6)}${renderPriceGridCell(pageValueTotal || "", 8)}<td colspan="6"></td></tr>`;
+    const rows = `${itemRows}${totalRow}`;
     return `<table class="official-table transfer-table">
 <colgroup>
   <col style="width:5%"/>
@@ -234,30 +252,27 @@ export function buildMemoPrintHtml(memo: PrintableMemo) {
   };
 
   const renderPurchaseRows = (items: MemoPrintItem[], offset: number) =>
-    items.length
-      ? items
-          .map((item, index) => {
-            const lineTotal =
-              Number(item.quantity || 0) * Number(item.unitPrice || 0);
-            const description = item.notes?.trim() || item.description || "";
-            const generalNotes =
-              offset === 0 && index === 0 ? generalMemoNotes : "";
-            return `<tr><td>${offset + index + 1}</td><td>${escapeHtml(displayCode(item.code))}</td><td class="item-name">${escapeHtml(item.name)}</td><td>${escapeHtml(description)}</td><td>${escapeHtml(item.unit)}</td><td>${escapeHtml(formatPrintNumber(item.quantity))}</td>${renderPriceGridCell(item.unitPrice, 6)}${renderPriceGridCell(lineTotal || "", 8)}<td>${escapeHtml(item.cardNumber || "")}</td><td>${escapeHtml(generalNotes)}</td></tr>`;
-          })
-          .join("")
-      : '<tr><td colspan="10">&nbsp;</td></tr>';
+    Array.from({ length: 11 }, (_, index) => {
+      const item = items[index];
+      if (!item) return blankRow(10);
+      const lineTotal =
+        Number(item.quantity || 0) * Number(item.unitPrice || 0);
+      const description = item.notes?.trim() || item.description || "";
+      const generalNotes =
+        offset === 0 && index === 0 ? generalMemoNotes : "";
+      return `<tr><td>${offset + index + 1}</td><td>${escapeHtml(displayCode(item.code))}</td><td class="item-name">${escapeHtml(item.name)}</td><td>${escapeHtml(description)}</td><td>${escapeHtml(item.unit)}</td><td>${escapeHtml(formatPrintNumber(item.quantity))}</td>${renderPriceGridCell(item.unitPrice, 6)}${renderPriceGridCell(lineTotal || "", 8)}<td>${escapeHtml(item.cardNumber || "")}</td><td>${escapeHtml(generalNotes)}</td></tr>`;
+    }).join("") +
+    `<tr class="memo-total-row" style="font-weight:700"><td colspan="6">المجموع</td>${renderPriceGridCell(items.reduce((sum, item) => sum + Number(item.unitPrice || 0), 0) || "", 6)}${renderPriceGridCell(items.reduce((sum, item) => sum + Number(item.quantity || 0) * Number(item.unitPrice || 0), 0) || "", 8)}<td colspan="2"></td></tr>`;
 
   const renderDeliveryRows = (items: MemoPrintItem[], offset: number) =>
-    items.length
-      ? items
-          .map((item, index) => {
-            const description = item.notes?.trim() || item.description || "";
-            const generalNotes =
-              offset === 0 && index === 0 ? generalMemoNotes : "";
-            return `<tr><td>${offset + index + 1}</td><td>${escapeHtml(displayCode(item.code))}</td><td class="item-name">${escapeHtml(item.name)}</td><td>${escapeHtml(description)}</td><td>${escapeHtml(item.unit)}</td><td>${escapeHtml(formatPrintNumber(item.quantity))}</td><td></td><td></td><td>${escapeHtml(item.cardNumber || "")}</td><td>${escapeHtml(generalNotes)}</td></tr>`;
-          })
-          .join("")
-      : '<tr><td colspan="10">&nbsp;</td></tr>';
+    Array.from({ length: 11 }, (_, index) => {
+      const item = items[index];
+      if (!item) return blankRow(10);
+      const description = item.notes?.trim() || item.description || "";
+      const generalNotes =
+        offset === 0 && index === 0 ? generalMemoNotes : "";
+      return `<tr><td>${offset + index + 1}</td><td>${escapeHtml(displayCode(item.code))}</td><td class="item-name">${escapeHtml(item.name)}</td><td>${escapeHtml(description)}</td><td>${escapeHtml(item.unit)}</td><td>${escapeHtml(formatPrintNumber(item.quantity))}</td><td></td><td></td><td>${escapeHtml(item.cardNumber || "")}</td><td>${escapeHtml(generalNotes)}</td></tr>`;
+    }).join("");
 
   const renderTable = (items: MemoPrintItem[], offset: number) => {
     if (isTransfer) return renderTransferTable(items, offset);
@@ -294,14 +309,15 @@ export function buildMemoPrintHtml(memo: PrintableMemo) {
       ? `<footer class="memo-footer purchase-footer" style="font-size:15px;line-height:1.6"><p style="margin:2mm 0">فقط كمية وقدرها ....................................................... وقيمتها مبلغ ....................................................</p><p style="margin:2mm 0">تم استلام المواد المبينة أعلاه وفقاً للمواصفات المحددة في ........................................ رقم&nbsp;&nbsp;(${purchaseInvoiceNumber})&nbsp;&nbsp;تاريخ&nbsp;&nbsp;${purchaseInvoiceDate}</p><p style="margin:2mm 0">ويجري استلامها في .................................... وتم تسجيلها في بطاقات المستودع المشار إليها</p><section class="signature-area purchase-signature-area" style="grid-template-columns:1fr 1fr;direction:ltr;gap:0;margin:8mm auto 0;width:64%"><div class="storekeeper" style="text-align:right;direction:rtl"><p>أمين المستودع المستلم</p><p>الاسم:</p><p>التوقيع:</p></div><div class="recipient" style="text-align:right;direction:rtl"><p>المسلم</p><p>الاسم:</p><p>التوقيع:</p></div></section></footer>`
       : `<footer class="memo-footer"><div class="total-line"><strong>قيمة مجموعها :</strong><span>${showPrices ? escapeHtml(formatPrintNumber(memo.items.reduce((sum, item) => sum + Number(item.quantity || 0) * Number(item.unitPrice || 0), 0) || "")) : ""}</span></div><p>${footerAction} :</p><p>تم تسجيل المواد المبينة أعلاه في بطاقات المستودع أصولاً</p><p>وتم تسجيلها في بطاقات المستودع أصولاً</p><section class="signature-area"><div class="storekeeper"><p>أمين المستودع</p><p>الاسم :</p><p>التوقيع :</p></div><div class="recipient"><p>${recipientLabel} :</p><p>الاسم :</p><p>الوظيفة :</p><p>التوقيع :</p></div></section></footer>`;
 
+  const rowsPerPage = 11;
   const pageItems = Array.from(
-    { length: Math.max(1, Math.ceil(memo.items.length / 11)) },
-    (_, pageIndex) => memo.items.slice(pageIndex * 11, pageIndex * 11 + 11)
+    { length: Math.max(1, Math.ceil(memo.items.length / rowsPerPage)) },
+    (_, pageIndex) =>
+      memo.items.slice(pageIndex * rowsPerPage, pageIndex * rowsPerPage + rowsPerPage)
   );
   const pages = pageItems
     .map((items, pageIndex) => {
       const isFirst = pageIndex === 0;
-      const isLast = pageIndex === pageItems.length - 1;
       const intro = isFirst
         ? isTransfer
           ? `<p class="memo-intro transfer-intro" style="text-align:center;direction:rtl;white-space:pre-wrap">بتاريخ ${escapeHtml(transferMemoDate)} تم تركيب المواد المبينة فيما يلي والواردة بموجب الفاتورة رقم ( ${transferInvoiceNumber} ) تاريخ ${escapeHtml(transferInvoiceDate)} من ${transferPartyName} وركبت على المادة رقم             نوع        والعائدة           وسلمت القطع التبديلية المنسقة إلى أمين مستودع المواد التالفة كما يلي:</p>`
@@ -310,15 +326,15 @@ export function buildMemoPrintHtml(memo: PrintableMemo) {
           : isPurchase
             ? `<p class="memo-intro purchase-intro">إن المواد المذكورة أدناه وردت من&nbsp;&nbsp;${purchasePartyName}&nbsp;&nbsp;التاريخ&nbsp;&nbsp;${purchaseMemoDate}</p><p class="memo-reference purchase-reference">بموجب الفاتورة رقم&nbsp;&nbsp;(${purchaseInvoiceNumber})&nbsp;&nbsp;تاريخ&nbsp;&nbsp;${purchaseInvoiceDate}</p>`
           : inbound
-            ? `<p class="memo-intro">إن المواد المذكورة أدناه ${partyPhrase}&nbsp;&nbsp;${escapeHtml(memo.partyName)}</p><p class="memo-reference">بموجب ${referenceLabel}&nbsp;&nbsp;${escapeHtml(memo.referenceNumber || memo.memoNumber)}&nbsp;&nbsp;تاريخ&nbsp;&nbsp;${escapeHtml(memoDate)}<br/>وبموجب رقم الطلب&nbsp;&nbsp;${escapeHtml(memo.orderNumber)}&nbsp;&nbsp;تاريخ&nbsp;&nbsp;${escapeHtml(orderDate)}</p>`
-            : `<p class="memo-intro delivery-intro">تم تسليم المواد المذكورة إلى ${escapeHtml(memo.partyName?.trim() || "............................")}</p><p class="memo-reference delivery-reference">بموجب طلب مواد رقم&nbsp;&nbsp;${escapeHtml(memo.orderNumber?.trim() || "................................................")}&nbsp;&nbsp;تاريخ&nbsp;&nbsp;${memo.orderDate ? escapeHtml(dateValue(memo.orderDate)) : "/&nbsp;&nbsp;/&nbsp;&nbsp;200"}</p>`
+            ? `<p class="memo-intro">إن المواد المذكورة أدناه ${partyPhrase}&nbsp;&nbsp;${escapeHtml(memo.partyName)}</p><p class="memo-reference">بموجب ${referenceLabel}&nbsp;&nbsp;${escapeHtml(memo.referenceNumber || "")}&nbsp;&nbsp;تاريخ&nbsp;&nbsp;${escapeHtml(memoDate)}<br/>وبموجب رقم الطلب&nbsp;&nbsp;${escapeHtml(memo.orderNumber)}&nbsp;&nbsp;تاريخ&nbsp;&nbsp;${escapeHtml(orderDate)}</p>`
+            : `<p class="memo-intro delivery-intro">تم تسليم المواد المذكورة إلى ${escapeHtml(memo.partyName?.trim() || "............................")}</p><p class="memo-reference delivery-reference">بموجب طلب مواد رقم&nbsp;&nbsp;${escapeHtml(memo.orderNumber?.trim() || "................................................")}&nbsp;&nbsp;تاريخ&nbsp;&nbsp;${memo.orderDate ? escapeHtml(dateValue(memo.orderDate)) : "/&nbsp;&nbsp;/&nbsp;&nbsp;200"}<br/>بموجب الفاتورة رقم&nbsp;&nbsp;(${deliveryInvoiceNumber})&nbsp;&nbsp;تاريخ&nbsp;&nbsp;${deliveryInvoiceDate}</p>`
         : "";
-      return `<main class="memo-sheet${isTransfer ? " transfer-memo" : ""} ${isFirst ? "memo-first-page" : "memo-continuation-page"}">${renderHeader()}${intro}${renderTable(items, pageIndex * 11)}${isLast ? renderFooter() : ""}</main>`;
+      return `<main class="memo-sheet${isTransfer ? " transfer-memo" : ""} ${isFirst ? "memo-first-page" : "memo-continuation-page"}">${renderHeader()}${intro}${renderTable(items, pageIndex * rowsPerPage)}${renderFooter()}</main>`;
     })
     .join("");
 
   return `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"/><title>${title}</title><style>
-    @page{size:A4 ${isTransfer ? "landscape" : "portrait"};margin:7mm}*{box-sizing:border-box}html,body{margin:0;min-height:100%;background:#e7edf1;color:#000}body{font-family:"Times New Roman",Tahoma,Arial,sans-serif}.preview-toolbar{position:sticky;top:0;z-index:10;display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 18px;background:#163c5b;color:#fff;font-family:Tahoma,Arial,sans-serif;box-shadow:0 2px 8px #0003}.preview-toolbar strong{font-size:14px}.preview-toolbar span{margin-right:9px;font-size:12px;color:#d6ecfa}.preview-actions{display:flex;align-items:center;gap:8px}.preview-actions button{cursor:pointer;border:1px solid #9fd9f6;border-radius:5px;padding:8px 15px;background:#fff;color:#07518e;font-weight:700}.preview-page-controls{display:flex;align-items:center;gap:6px}.preview-page-controls span{min-width:82px;text-align:center;font-size:12px}.preview-page-controls button:disabled{cursor:not-allowed;opacity:.45}.preview-actions .print-now{background:#0a7aba;color:#fff;border-color:#0a7aba}.memo-sheet{page-break-after:always;break-after:page;width:${pageWidth};min-height:${pageHeight};margin:18px auto;background:#fff;padding:16mm 13mm 14mm 24mm;box-shadow:0 1px 5px #0004;font-size:15px;line-height:1.8}.memo-sheet:last-of-type{page-break-after:auto;break-after:auto}.memo-sheet{break-inside:avoid;page-break-inside:avoid}.memo-header{display:grid;grid-template-columns:1fr 1.1fr 1fr;align-items:start;padding-left:10mm}.government{font-size:23px;font-weight:700;line-height:1.45;text-align:right}.government-lines{display:inline-block;text-align:center}.government-lines span{display:block;font-size:18px;text-align:center}.memo-title{text-align:center;padding-top:13px}.memo-title h1{margin:0;font-size:26px;line-height:1.3}.memo-title p{margin:5px 0 0;font-size:15px}.memo-meta{text-align:left;font-size:17px;line-height:1.85}.memo-meta p{margin:0}.delivery-meta{text-align:right;direction:rtl}.memo-intro{margin:23px 0 5px;text-align:center;font-size:18px}.transfer-intro{text-align:right;line-height:1.7}.transfer-signatures{display:grid;grid-template-columns:1fr 1fr;gap:20mm 25mm;margin-top:18mm;font-size:15px}.transfer-signatures>div{min-height:28mm;text-align:center}.transfer-signatures>div:nth-child(2),.transfer-signatures>div:nth-child(4){text-align:right}.transfer-footer{font-size:15px;line-height:1.8}.memo-reference{margin:0 0 21px;text-align:center;font-size:17px;line-height:1.9}.delivery-table th,.delivery-table td{padding:2px 1px}.delivery-footer{font-size:14px;line-height:1.55}.delivery-footer p{margin:2mm 0}.delivery-condition,.delivery-stock-note{text-align:right}.delivery-reference-number{font-weight:700}.delivery-recipient{position:relative;left:-10%;width:48%;margin:5mm auto 2mm 0;text-align:right;direction:rtl;line-height:1.4}.delivery-storekeeper{position:relative;left:-10%;width:48%;margin:2mm auto 0 0;text-align:right;direction:rtl;line-height:1.4}.delivery-divider{height:0;border:0;border-top:1px solid #000;margin:1mm 0 2mm}.official-table{width:100%;border-collapse:collapse;table-layout:fixed}.official-table th,.official-table td{border:1px solid #000;text-align:center;vertical-align:middle;padding:3px}.official-table thead{display:table-header-group}.official-table tr{break-inside:avoid;page-break-inside:avoid}.official-table th{font-size:15px;font-weight:700;line-height:1.25}.official-table td{height:25px;font-size:14px}.price-grid-cell{padding:0!important}.price-grid-cell>div{display:grid;direction:rtl;width:100%;height:100%}.price-grid-6>div{grid-template-columns:repeat(6,1fr)}.price-grid-8>div{grid-template-columns:repeat(8,1fr)}.price-grid-cell span{display:flex;align-items:center;justify-content:center;min-height:100%;border-left:1px solid #000;padding:3px 1px}.price-grid-cell span:last-child{border-left:0}.official-table .item-name{text-align:right;font-weight:700}.transfer-table{font-size:12px;direction:rtl}.transfer-table th,.transfer-table td{padding:2px 1px}.transfer-table .transfer-name,.transfer-table .transfer-material-name{font-weight:700;text-align:center}.transfer-table th{vertical-align:middle}.transfer-table th{font-size:11px;line-height:1.1}.transfer-table td{height:23px;font-size:11px}.transfer-table .item-name{text-align:center}.transfer-table th.serial-column-title{width:10%;padding:2px 1px;white-space:normal}.official-table th.serial-column-title span{display:inline-block;white-space:nowrap;line-height:1.15;direction:rtl}.memo-footer{font-size:17px;line-height:2}.memo-footer p{margin:6px 0}.total-line{display:flex;justify-content:center;gap:12px;margin:9mm 0 13mm}.signature-area{display:grid;grid-template-columns:1fr 1fr;gap:90px;margin-top:46mm;font-weight:700}.signature-area p{margin:7px 0}.storekeeper{text-align:center}.recipient{text-align:right}@media print{.preview-page-controls{display:none!important}.memo-sheet{display:block!important}html,body{background:#fff}.preview-toolbar{display:none}.memo-sheet{width:auto;min-height:${printPageHeight};margin:0;padding:2mm 3mm;box-shadow:none;font-size:12px;line-height:1.25}.memo-header{padding-left:4mm}.government{font-size:17px}.government-lines span{font-size:13px}.memo-title{padding-top:2px}.memo-title h1{font-size:21px}.memo-title p{margin:2px 0 0;font-size:12px}.memo-meta{font-size:12px;line-height:1.45}.memo-intro{margin:5px 0 2px;font-size:12px}.memo-reference{margin:0 0 5px;font-size:11px;line-height:1.35}.delivery-footer{font-size:11px;line-height:1.35}.delivery-footer p{margin:1mm 0}.delivery-recipient,.delivery-storekeeper{margin-top:2mm;margin-bottom:1mm}.official-table th,.official-table td{border-color:#000!important;padding:1px}.official-table th{font-size:10px;line-height:1.05}.official-table td{height:17px;font-size:10px;line-height:1.05}.price-grid-cell span{padding:1px}.transfer-table th,.transfer-table td{font-size:8px;padding:1px}.transfer-table td{height:16px}.transfer-signatures{gap:3mm 6mm;margin-top:3mm!important;font-size:9px}.transfer-memo .transfer-signature-row{gap:3mm!important}.transfer-memo .transfer-signature-row>div{min-height:12mm!important}.transfer-footer{font-size:9px}.memo-footer{font-size:14px;line-height:1.45}.total-line{margin:4mm 0 6mm}.signature-area{margin-top:28mm}}
+    @page{size:A4 ${isTransfer ? "landscape" : "portrait"};margin:7mm}*{box-sizing:border-box}html,body{margin:0;min-height:100%;background:#e7edf1;color:#000}body{font-family:"Times New Roman",Tahoma,Arial,sans-serif}.preview-toolbar{position:sticky;top:0;z-index:10;display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 18px;background:#163c5b;color:#fff;font-family:Tahoma,Arial,sans-serif;box-shadow:0 2px 8px #0003}.preview-toolbar strong{font-size:14px}.preview-toolbar span{margin-right:9px;font-size:12px;color:#d6ecfa}.preview-actions{display:flex;align-items:center;gap:8px}.preview-actions button{cursor:pointer;border:1px solid #9fd9f6;border-radius:5px;padding:8px 15px;background:#fff;color:#07518e;font-weight:700}.preview-page-controls{display:flex;align-items:center;gap:6px}.preview-page-controls span{min-width:82px;text-align:center;font-size:12px}.preview-page-controls button:disabled{cursor:not-allowed;opacity:.45}.preview-actions .print-now{background:#0a7aba;color:#fff;border-color:#0a7aba}.memo-sheet{page-break-after:always;break-after:page;width:${pageWidth};min-height:${pageHeight};margin:18px auto;background:#fff;padding:16mm 13mm 14mm 24mm;box-shadow:0 1px 5px #0004;font-size:15px;line-height:1.8}.memo-sheet:last-of-type{page-break-after:auto;break-after:auto}.memo-sheet{break-inside:avoid;page-break-inside:avoid}.memo-header{display:grid;grid-template-columns:1fr 1.1fr 1fr;align-items:start;padding-left:10mm}.government{font-size:23px;font-weight:700;line-height:1.45;text-align:right}.government-lines{display:inline-block;text-align:center}.government-lines span{display:block;font-size:18px;text-align:center}.memo-title{text-align:center;padding-top:13px}.memo-title h1{margin:0;font-size:26px;line-height:1.3}.memo-title p{margin:5px 0 0;font-size:15px}.memo-meta{text-align:left;font-size:17px;line-height:1.85}.memo-meta p{margin:0}.delivery-meta{text-align:right;direction:rtl}.memo-intro{margin:23px 0 5px;text-align:center;font-size:18px}.transfer-intro{text-align:right;line-height:1.7}.transfer-signatures{display:grid;grid-template-columns:1fr 1fr;gap:20mm 25mm;margin-top:18mm;font-size:15px}.transfer-signatures>div{min-height:28mm;text-align:center}.transfer-signatures>div:nth-child(2),.transfer-signatures>div:nth-child(4){text-align:right}.transfer-footer{font-size:15px;line-height:1.8}.memo-reference{margin:0 0 21px;text-align:center;font-size:17px;line-height:1.9}.delivery-table th,.delivery-table td{padding:2px 1px}.delivery-footer{font-size:14px;line-height:1.55}.delivery-footer p{margin:2mm 0}.delivery-condition,.delivery-stock-note{text-align:right}.delivery-reference-number{font-weight:700}.delivery-recipient{position:relative;left:-10%;width:48%;margin:5mm auto 2mm 0;text-align:right;direction:rtl;line-height:1.4}.delivery-storekeeper{position:relative;left:-10%;width:48%;margin:2mm auto 0 0;text-align:right;direction:rtl;line-height:1.4}.delivery-divider{height:0;border:0;border-top:1px solid #000;margin:1mm 0 2mm}.official-table{width:100%;border-collapse:collapse;table-layout:fixed}.official-table th,.official-table td{border:1px solid #000;text-align:center;vertical-align:middle;padding:3px}.official-table thead{display:table-header-group}.official-table tr{break-inside:avoid;page-break-inside:avoid}.official-table th{font-size:15px;font-weight:700;line-height:1.25}.official-table td{height:25px;font-size:14px}.price-grid-cell{padding:0!important}.price-grid-cell>div{display:grid;direction:rtl;width:100%;height:100%}.price-grid-6>div{grid-template-columns:repeat(6,1fr)}.price-grid-8>div{grid-template-columns:repeat(8,1fr)}.price-grid-cell span{display:flex;align-items:center;justify-content:center;min-height:100%;border-left:1px solid #000;padding:3px 1px}.price-grid-cell span:last-child{border-left:0}.official-table .item-name{text-align:right;font-weight:700}.transfer-table{font-size:12px;direction:rtl}.transfer-table th,.transfer-table td{padding:2px 1px}.transfer-table .transfer-name,.transfer-table .transfer-material-name{font-weight:700;text-align:center}.transfer-table th{vertical-align:middle}.transfer-table th{font-size:11px;line-height:1.1}.transfer-table td{height:23px;font-size:11px}.transfer-table .item-name{text-align:center}.transfer-table th.serial-column-title{width:10%;padding:2px 1px;white-space:normal}.official-table th.serial-column-title span{display:inline-block;white-space:nowrap;line-height:1.15;direction:rtl}.memo-footer{font-size:17px;line-height:2}.memo-footer p{margin:6px 0}.total-line{display:flex;justify-content:center;gap:12px;margin:9mm 0 13mm}.signature-area{display:grid;grid-template-columns:1fr 1fr;gap:90px;margin-top:46mm;font-weight:700}.signature-area p{margin:7px 0}.storekeeper{text-align:center}.recipient{text-align:right}@media print{.preview-page-controls{display:none!important}.memo-sheet{display:flex!important;flex-direction:column}html,body{background:#fff}.preview-toolbar{display:none}.memo-sheet{width:auto;height:${printPageHeight};min-height:${printPageHeight};margin:0;padding:2mm 3mm;box-shadow:none;font-size:12px;line-height:1.25}.memo-sheet:not(.transfer-memo)>.official-table{flex:1 1 auto;min-height:0}.memo-header{padding-left:4mm}.government{font-size:17px}.government-lines span{font-size:13px}.memo-title{padding-top:2px}.memo-title h1{font-size:21px}.memo-title p{margin:2px 0 0;font-size:12px}.memo-meta{font-size:12px;line-height:1.45}.memo-intro{margin:5px 0 2px;font-size:12px}.memo-reference{margin:0 0 5px;font-size:11px;line-height:1.35}.delivery-footer{font-size:11px;line-height:1.35}.delivery-footer p{margin:1mm 0}.delivery-recipient,.delivery-storekeeper{margin-top:2mm;margin-bottom:1mm}.official-table th,.official-table td{border-color:#000!important;padding:1px}.official-table th{font-size:10px;line-height:1.05}.official-table td{height:17px;font-size:10px;line-height:1.05}.price-grid-cell span{padding:1px}.transfer-table th,.transfer-table td{font-size:8px;padding:1px}.transfer-table td{height:16px}.transfer-signatures{gap:3mm 6mm;margin-top:3mm!important;font-size:9px}.transfer-memo .transfer-signature-row{gap:3mm!important}.transfer-memo .transfer-signature-row>div{min-height:12mm!important}.transfer-footer{font-size:9px}.memo-footer{font-size:14px;line-height:1.45}.total-line{margin:4mm 0 6mm}.signature-area{margin-top:28mm}}
   .delivery-recipient,.delivery-storekeeper{direction:rtl;text-align:right}</style></head><body>
   <header class="preview-toolbar"><div><strong>معاينة قبل الطباعة — ${title}</strong><span>كل صفحة تحتوي على 11 بندًا. تنقّل بين الصفحات ثم اضغط «إرسال إلى الطابعة».</span></div><div class="preview-actions"><div class="preview-page-controls"><button id="previous-page" type="button">السابق</button><span id="page-indicator">صفحة 1 من ${pageItems.length}</span><button id="next-page" type="button">التالي</button></div><button id="close-preview" type="button">إغلاق</button><button id="print-now" class="print-now" type="button">إرسال إلى الطابعة</button></div></header>
   ${pages}

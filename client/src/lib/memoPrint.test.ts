@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+ import { describe, expect, it, vi } from "vitest";
 import { printMemo } from "./memoPrint";
 
 describe("معاينة وطباعة المذكرات الرسمية", () => {
@@ -22,15 +22,18 @@ describe("معاينة وطباعة المذكرات الرسمية", () => {
       ],
     });
     const html = String(write.mock.calls.at(-1)?.[0] ?? "");
+    const purchaseBody = html.match(/<tbody>([\s\S]*?)<\/tbody>/)?.[1] ?? "";
     const memoDate = new Date("2026-07-27").toLocaleDateString("ar-SY");
     const invoiceDate = new Date("2026-07-20").toLocaleDateString("ar-SY");
     const metadata = html.slice(html.indexOf('<section class="memo-meta delivery-meta"'), html.indexOf("</section></header>"));
     expect(printed).toBe(true);
     expect(html).toContain("مذكرة استلام");
+    expect(purchaseBody.match(/<tr(?:\s|>)/g)).toHaveLength(12);
+    expect(purchaseBody.match(/<tr>\s*<td>\d+<\/td>/g)).toHaveLength(2);
     expect(html).not.toContain("مركز الحاسب");
     expect(metadata).toContain("نموذج مستودع رقم ( ٣ )");
     expect(metadata).toContain('<span>رقم الجلد</span><span>2</span>');
-    expect(metadata).not.toContain("الرقم المتسلسل");
+    expect(metadata).toContain('<span>الرقم المتسلسل</span><span>22</span>');
     expect(metadata).not.toContain("التاريخ");
     expect(html).toContain(`إن المواد المذكورة أدناه وردت من&nbsp;&nbsp;مديرية التربية&nbsp;&nbsp;التاريخ&nbsp;&nbsp;${memoDate}`);
     expect(html).toContain(`بموجب الفاتورة رقم&nbsp;&nbsp;(INV-55)&nbsp;&nbsp;تاريخ&nbsp;&nbsp;${invoiceDate}`);
@@ -59,16 +62,44 @@ describe("معاينة وطباعة المذكرات الرسمية", () => {
     vi.unstubAllGlobals();
   });
 
-  it("يفصل البنود بعد كل 11 بندًا ويضع البند 12 في الصفحة التالية", () => {
+  it("يثبت 11 صف مادة ثم صف مجموع السعر والقيمة في المرتبة 12", () => {
     const write = vi.fn();
     const page = { document: { open: vi.fn(), write, close: vi.fn() }, focus: vi.fn() } as unknown as Window;
     vi.stubGlobal("window", { open: vi.fn(() => page) });
-    const items = Array.from({ length: 12 }, (_, index) => ({ code: String(index + 1), name: "مادة " + (index + 1), description: "", unit: "عدد", quantity: "1", unitPrice: null }));
-    printMemo({ type: "inbound", memoNumber: "25", memoDate: "2026-07-29", warehouseName: "المستودع المركزي", items });
+    const items = Array.from({ length: 12 }, (_, index) => ({ code: String(index + 1), name: "مادة " + (index + 1), description: "", unit: "عدد", quantity: "1", unitPrice: "2" }));
+    printMemo({ type: "inbound", classification: "purchase", memoNumber: "25", memoDate: "2026-07-29", warehouseName: "المستودع المركزي", items });
     const html = String(write.mock.calls.at(-1)?.[0] ?? "");
+    const pages = html.split('<main class="memo-sheet');
+    const tableBodies = Array.from(
+      html.matchAll(/<tbody>([\s\S]*?)<\/tbody>/g),
+      match => match[1]
+    );
     expect(html.match(/class="memo-sheet/g)).toHaveLength(2);
     expect(html.match(/class="official-table/g)).toHaveLength(2);
-    expect(html.match(/<tr><td>/g)).toHaveLength(12);
+    expect(html.match(/<footer class="memo-footer/g)).toHaveLength(2);
+    expect(html.match(/class="memo-total-row"/g)).toHaveLength(2);
+    expect(pages[1]).toContain('<span>الرقم المتسلسل</span><span>25</span>');
+    expect(pages[2]).toContain('<span>الرقم المتسلسل</span><span>26</span>');
+    expect(pages).toHaveLength(3);
+    expect(tableBodies).toHaveLength(2);
+    expect(tableBodies[0].match(/<tr(?:\s|>)/g)).toHaveLength(12);
+    expect(tableBodies[1].match(/<tr(?:\s|>)/g)).toHaveLength(12);
+    expect(tableBodies[0].match(/<tr>\s*<td>\d+<\/td>/g)).toHaveLength(11);
+    expect(tableBodies[1].match(/<tr>\s*<td>\d+<\/td>/g)).toHaveLength(1);
+    expect(tableBodies[1].match(/<tr><td><\/td>/g)).toHaveLength(10);
+    expect(pages[1]).toContain("مادة 11");
+    expect(pages[1]).not.toContain("مادة 12");
+    expect(pages[2]).not.toContain("مادة 11");
+    expect(pages[2]).toContain("مادة 12");
+    const totalRows = Array.from(
+      html.matchAll(/<tr class="memo-total-row"[\s\S]*?<\/tr>/g),
+      match => match[0]
+    );
+    expect(totalRows).toHaveLength(2);
+    expect(totalRows[0].match(/<span>2<\/span><span>2<\/span>/g)).toHaveLength(2);
+    expect(totalRows[1].match(/<span>2<\/span>/g)).toHaveLength(2);
+    expect(html).toContain('.memo-sheet{display:flex!important;flex-direction:column}');
+    expect(html).toContain('.memo-sheet:not(.transfer-memo)>.official-table{flex:1 1 auto;min-height:0}');
     vi.unstubAllGlobals();
   });
 
@@ -80,6 +111,9 @@ describe("معاينة وطباعة المذكرات الرسمية", () => {
     const html = String(write.mock.calls.at(-1)?.[0] ?? "");
     expect(html).toContain("محضر تركيب وتنسيق");
     expect(html).not.toContain("نوع العملية:");
+    const transferBody = html.match(/<tbody>([\s\S]*?)<\/tbody>/)?.[1] ?? "";
+    expect(transferBody.match(/<tr(?:\s|>)/g)).toHaveLength(12);
+    expect(transferBody.match(/<tr class="memo-total-row"/g)).toHaveLength(1);
     vi.unstubAllGlobals();
   });
 
@@ -97,6 +131,8 @@ describe("معاينة وطباعة المذكرات الرسمية", () => {
       partyName: "مديرية التربية",
       orderNumber: "ط-245",
       orderDate: "2026-10-22",
+      invoiceNumber: "INV-DEL-245",
+      invoiceDate: "2026-10-23",
       items: [],
     });
     const html = String(write.mock.calls.at(-1)?.[0] ?? "");
@@ -113,6 +149,8 @@ describe("معاينة وطباعة المذكرات الرسمية", () => {
     expect(html).toContain("تم تسليم المواد المذكورة إلى مديرية التربية");
     expect(html).toContain("بموجب طلب مواد رقم&nbsp;&nbsp;ط-245");
     expect(html).toContain(`تاريخ&nbsp;&nbsp;${requestDate}`);
+    const invoiceDate = new Date("2026-10-23").toLocaleDateString("ar-SY");
+    expect(html).toContain(`بموجب الفاتورة رقم&nbsp;&nbsp;(INV-DEL-245)&nbsp;&nbsp;تاريخ&nbsp;&nbsp;${invoiceDate}`);
     vi.unstubAllGlobals();
   });
 
@@ -124,6 +162,7 @@ describe("معاينة وطباعة المذكرات الرسمية", () => {
       type: "outbound",
       classification: "adjustment",
       memoNumber: "198",
+      memoDate: "",
       warehouseName: "المستودع المركزي",
       items: [],
     });
@@ -156,7 +195,10 @@ describe("معاينة وطباعة المذكرات الرسمية", () => {
     });
     const html = String(write.mock.calls.at(-1)?.[0] ?? "");
     const table = html.slice(html.indexOf('<table class="official-table delivery-table"'), html.indexOf("</table>") + 8);
+    const deliveryBody = table.match(/<tbody>([\s\S]*?)<\/tbody>/)?.[1] ?? "";
     const footer = html.slice(html.indexOf('<footer class="memo-footer delivery-footer">'), html.indexOf("</footer>") + 9);
+    expect(deliveryBody.match(/<tr(?:\s|>)/g)).toHaveLength(11);
+    expect(deliveryBody.match(/<tr>\s*<td>\d+<\/td>/g)).toHaveLength(1);
     expect(table).toContain('<th colspan="3">المادة</th>');
     expect(table).toContain('<th rowspan="2">الوحدة</th>');
     expect(table).toContain("الكمية المسلمة");
@@ -261,7 +303,7 @@ describe("معاينة وطباعة المذكرات الرسمية", () => {
     const write = vi.fn();
     const page = { document: { open: vi.fn(), write, close: vi.fn() }, focus: vi.fn() } as unknown as Window;
     vi.stubGlobal("window", { open: vi.fn(() => page) });
-    printMemo({ type: "inbound", memoNumber: "23", memoDate: "2026-07-27", warehouseName: "المستودع المركزي", notes: "إدخال مواد قديمة (إرجاع)", items: [] });
+    printMemo({ type: "inbound", memoNumber: "23", memoDate: "2026-07-27", warehouseName: "المستودع المركزي", notes: "__memo_classification:return__ — إدخال مواد قديمة (إرجاع)", items: [] });
     const html = String(write.mock.calls.at(-1)?.[0] ?? "");
     expect(html).toContain("مذكرة إدخال");
     expect(html).not.toContain("نوع العملية:");

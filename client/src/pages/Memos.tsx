@@ -1,4 +1,4 @@
-// // import { Badge } from "@/components/ui/badge";
+ // // import { Badge } from "@/components/ui/badge";
 // // import { Button } from "@/components/ui/button";
 // // import { Card, CardContent } from "@/components/ui/card";
 // // import {
@@ -4255,6 +4255,7 @@ export default function MemosPage({
       updateMutation.mutate({ id: editTargetId, ...mutationInput });
     else createMutation.mutate(mutationInput);
   };
+  const includeInvoiceFields = inbound || transferMode;
   const fields = [
     ["الرقم المتسلسل", memoNumber, setMemoNumber, "text"],
     ["التاريخ", memoDate, setMemoDate, "date"],
@@ -4263,8 +4264,12 @@ export default function MemosPage({
     ["رقم المجلد", folderNumber, setFolderNumber, "text"],
     ["رقم الطلب", orderNumber, setOrderNumber, "text"],
     ["تاريخ الطلب", orderDate, setOrderDate, "date"],
-    ["رقم الفاتورة", invoiceNumber, setInvoiceNumber, "text"],
-    ["تاريخ الفاتورة", invoiceDate, setInvoiceDate, "date"],
+    ...(includeInvoiceFields
+      ? ([
+          ["رقم الفاتورة", invoiceNumber, setInvoiceNumber, "text"],
+          ["تاريخ الفاتورة", invoiceDate, setInvoiceDate, "date"],
+        ] as const)
+      : []),
   ] as const;
   const allowedPartyTypes =
     inbound && !inboundEntry
@@ -4673,14 +4678,18 @@ export default function MemosPage({
         <div>
           <p className="text-sm font-semibold" style={{ color: accent }}>
             {inbound
-              ? "توريد وإدخال"
+              ? inboundEntry
+                ? "إدخال المواد المُعادة"
+                : "توريد واستلام"
               : transferMode
                 ? "محضر تركيب وتنسيق"
                 : "صرف وتسليم"}
           </p>
           <h1 className="mt-1 text-3xl font-extrabold tracking-tight">
             {inbound
-              ? "مذكرات الاستلام"
+              ? inboundEntry
+                ? "مذكرات الإدخال"
+                : "مذكرات الاستلام"
               : transferMode
                 ? "محضر تركيب وتنسيق"
                 : "مذكرات التسليم"}

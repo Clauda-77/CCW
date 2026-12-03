@@ -1,4 +1,4 @@
-export type MemoClassification = "purchase" | "adjustment" | "transfer" | "return";
+ export type MemoClassification = "purchase" | "adjustment" | "transfer" | "return";
 
 export type MemoClassificationInput = {
   type: "inbound" | "outbound";
@@ -11,6 +11,11 @@ const normalize = (value: string | null | undefined) => (value ?? "").trim().toL
 export function classifyMemo(input: MemoClassificationInput): MemoClassification {
   if (input.classification) return input.classification;
   const notes = normalize(input.notes);
+  const storedClassification = notes.match(
+    /__memo_classification:(purchase|adjustment|transfer|return)__/i
+  );
+  if (storedClassification)
+    return storedClassification[1].toLowerCase() as MemoClassification;
   if (input.type === "outbound") {
     return /تركيب|تنسيق|تحويل/.test(notes) ? "transfer" : "adjustment";
   }

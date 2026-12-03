@@ -1,0 +1,829 @@
+diff --git a/client/src/lib/memoPrint.test.ts b/client/src/lib/memoPrint.test.ts
+index dd58442..ec46424 100644
+--- a/client/src/lib/memoPrint.test.ts
++++ b/client/src/lib/memoPrint.test.ts
+@@ -22,11 +22,14 @@ describe("معاينة وطباعة المذكرات الرسمية", () => {
+       ],
+     });
+     const html = String(write.mock.calls.at(-1)?.[0] ?? "");
++    const purchaseBody = html.match(/<tbody>([\s\S]*?)<\/tbody>/)?.[1] ?? "";
+     const memoDate = new Date("2026-07-27").toLocaleDateString("ar-SY");
+     const invoiceDate = new Date("2026-07-20").toLocaleDateString("ar-SY");
+     const metadata = html.slice(html.indexOf('<section class="memo-meta delivery-meta"'), html.indexOf("</section></header>"));
+     expect(printed).toBe(true);
+     expect(html).toContain("مذكرة استلام");
++    expect(purchaseBody.match(/<tr(?:\s|>)/g)).toHaveLength(12);
++    expect(purchaseBody.match(/<tr>\s*<td>\d+<\/td>/g)).toHaveLength(2);
+     expect(html).not.toContain("مركز الحاسب");
+     expect(metadata).toContain("نموذج مستودع رقم ( ٣ )");
+     expect(metadata).toContain('<span>رقم الجلد</span><span>2</span>');
+@@ -59,16 +62,42 @@ describe("معاينة وطباعة المذكرات الرسمية", () => {
+     vi.unstubAllGlobals();
+   });
+ 
+-  it("يفصل البنود بعد كل 11 بندًا ويضع البند 12 في الصفحة التالية", () => {
++  it("يثبت 11 صف مادة ثم صف مجموع السعر والقيمة في المرتبة 12", () => {
+     const write = vi.fn();
+     const page = { document: { open: vi.fn(), write, close: vi.fn() }, focus: vi.fn() } as unknown as Window;
+     vi.stubGlobal("window", { open: vi.fn(() => page) });
+-    const items = Array.from({ length: 12 }, (_, index) => ({ code: String(index + 1), name: "مادة " + (index + 1), description: "", unit: "عدد", quantity: "1", unitPrice: null }));
+-    printMemo({ type: "inbound", memoNumber: "25", memoDate: "2026-07-29", warehouseName: "المستودع المركزي", items });
++    const items = Array.from({ length: 12 }, (_, index) => ({ code: String(index + 1), name: "مادة " + (index + 1), description: "", unit: "عدد", quantity: "1", unitPrice: "2" }));
++    printMemo({ type: "inbound", classification: "purchase", memoNumber: "25", memoDate: "2026-07-29", warehouseName: "المستودع المركزي", items });
+     const html = String(write.mock.calls.at(-1)?.[0] ?? "");
++    const pages = html.split('<main class="memo-sheet');
++    const tableBodies = Array.from(
++      html.matchAll(/<tbody>([\s\S]*?)<\/tbody>/g),
++      match => match[1]
++    );
+     expect(html.match(/class="memo-sheet/g)).toHaveLength(2);
+     expect(html.match(/class="official-table/g)).toHaveLength(2);
+-    expect(html.match(/<tr><td>/g)).toHaveLength(12);
++    expect(html.match(/<footer class="memo-footer/g)).toHaveLength(2);
++    expect(html.match(/class="memo-total-row"/g)).toHaveLength(2);
++    expect(pages).toHaveLength(3);
++    expect(tableBodies).toHaveLength(2);
++    expect(tableBodies[0].match(/<tr(?:\s|>)/g)).toHaveLength(12);
++    expect(tableBodies[1].match(/<tr(?:\s|>)/g)).toHaveLength(12);
++    expect(tableBodies[0].match(/<tr>\s*<td>\d+<\/td>/g)).toHaveLength(11);
++    expect(tableBodies[1].match(/<tr>\s*<td>\d+<\/td>/g)).toHaveLength(1);
++    expect(tableBodies[1].match(/<tr><td><\/td>/g)).toHaveLength(10);
++    expect(pages[1]).toContain("مادة 11");
++    expect(pages[1]).not.toContain("مادة 12");
++    expect(pages[2]).not.toContain("مادة 11");
++    expect(pages[2]).toContain("مادة 12");
++    const totalRows = Array.from(
++      html.matchAll(/<tr class="memo-total-row"[\s\S]*?<\/tr>/g),
++      match => match[0]
++    );
++    expect(totalRows).toHaveLength(2);
++    expect(totalRows[0].match(/<span>2<\/span><span>2<\/span>/g)).toHaveLength(2);
++    expect(totalRows[1].match(/<span>2<\/span>/g)).toHaveLength(2);
++    expect(html).toContain('.memo-sheet{display:flex!important;flex-direction:column}');
++    expect(html).toContain('.memo-sheet:not(.transfer-memo)>.official-table{flex:1 1 auto;min-height:0}');
+     vi.unstubAllGlobals();
+   });
+ 
+@@ -80,6 +109,9 @@ describe("معاينة وطباعة المذكرات الرسمية", () => {
+     const html = String(write.mock.calls.at(-1)?.[0] ?? "");
+     expect(html).toContain("محضر تركيب وتنسيق");
+     expect(html).not.toContain("نوع العملية:");
++    const transferBody = html.match(/<tbody>([\s\S]*?)<\/tbody>/)?.[1] ?? "";
++    expect(transferBody.match(/<tr(?:\s|>)/g)).toHaveLength(12);
++    expect(transferBody.match(/<tr class="memo-total-row"/g)).toHaveLength(1);
+     vi.unstubAllGlobals();
+   });
+ 
+@@ -97,6 +129,8 @@ describe("معاينة وطباعة المذكرات الرسمية", () => {
+       partyName: "مديرية التربية",
+       orderNumber: "ط-245",
+       orderDate: "2026-10-22",
++      invoiceNumber: "INV-DEL-245",
++      invoiceDate: "2026-10-23",
+       items: [],
+     });
+     const html = String(write.mock.calls.at(-1)?.[0] ?? "");
+@@ -113,6 +147,8 @@ describe("معاينة وطباعة المذكرات الرسمية", () => {
+     expect(html).toContain("تم تسليم المواد المذكورة إلى مديرية التربية");
+     expect(html).toContain("بموجب طلب مواد رقم&nbsp;&nbsp;ط-245");
+     expect(html).toContain(`تاريخ&nbsp;&nbsp;${requestDate}`);
++    const invoiceDate = new Date("2026-10-23").toLocaleDateString("ar-SY");
++    expect(html).toContain(`بموجب الفاتورة رقم&nbsp;&nbsp;(INV-DEL-245)&nbsp;&nbsp;تاريخ&nbsp;&nbsp;${invoiceDate}`);
+     vi.unstubAllGlobals();
+   });
+ 
+@@ -124,6 +160,7 @@ describe("معاينة وطباعة المذكرات الرسمية", () => {
+       type: "outbound",
+       classification: "adjustment",
+       memoNumber: "198",
++      memoDate: "",
+       warehouseName: "المستودع المركزي",
+       items: [],
+     });
+@@ -156,7 +193,10 @@ describe("معاينة وطباعة المذكرات الرسمية", () => {
+     });
+     const html = String(write.mock.calls.at(-1)?.[0] ?? "");
+     const table = html.slice(html.indexOf('<table class="official-table delivery-table"'), html.indexOf("</table>") + 8);
++    const deliveryBody = table.match(/<tbody>([\s\S]*?)<\/tbody>/)?.[1] ?? "";
+     const footer = html.slice(html.indexOf('<footer class="memo-footer delivery-footer">'), html.indexOf("</footer>") + 9);
++    expect(deliveryBody.match(/<tr(?:\s|>)/g)).toHaveLength(11);
++    expect(deliveryBody.match(/<tr>\s*<td>\d+<\/td>/g)).toHaveLength(1);
+     expect(table).toContain('<th colspan="3">المادة</th>');
+     expect(table).toContain('<th rowspan="2">الوحدة</th>');
+     expect(table).toContain("الكمية المسلمة");
+@@ -261,7 +301,7 @@ describe("معاينة وطباعة المذكرات الرسمية", () => {
+     const write = vi.fn();
+     const page = { document: { open: vi.fn(), write, close: vi.fn() }, focus: vi.fn() } as unknown as Window;
+     vi.stubGlobal("window", { open: vi.fn(() => page) });
+-    printMemo({ type: "inbound", memoNumber: "23", memoDate: "2026-07-27", warehouseName: "المستودع المركزي", notes: "إدخال مواد قديمة (إرجاع)", items: [] });
++    printMemo({ type: "inbound", memoNumber: "23", memoDate: "2026-07-27", warehouseName: "المستودع المركزي", notes: "__memo_classification:return__ — إدخال مواد قديمة (إرجاع)", items: [] });
+     const html = String(write.mock.calls.at(-1)?.[0] ?? "");
+     expect(html).toContain("مذكرة إدخال");
+     expect(html).not.toContain("نوع العملية:");
+diff --git a/client/src/lib/memoPrint.ts b/client/src/lib/memoPrint.ts
+index 2050c71..1efebf2 100644
+--- a/client/src/lib/memoPrint.ts
++++ b/client/src/lib/memoPrint.ts
+@@ -99,6 +99,10 @@ export function buildMemoPrintHtml(memo: PrintableMemo) {
+   const entryInvoiceNumber = memo.invoiceNumber?.trim()
+     ? escapeHtml(memo.invoiceNumber)
+     : "";
++  const deliveryInvoiceNumber = memo.invoiceNumber?.trim()
++    ? escapeHtml(memo.invoiceNumber)
++    : "................................";
++  const deliveryInvoiceDate = invoiceDate || "/&nbsp;&nbsp;/&nbsp;&nbsp;20";
+   const purchaseMemoDate = memoDate || "/&nbsp;&nbsp;/&nbsp;&nbsp;20";
+   const purchasePartyName = memo.partyName?.trim() ? escapeHtml(memo.partyName) : "";
+   const purchaseInvoiceNumber = entryInvoiceNumber;
+@@ -130,20 +134,24 @@ export function buildMemoPrintHtml(memo: PrintableMemo) {
+   const generalMemoNotes =
+     memoNoteParts.length >= 3 ? memoNoteParts.slice(2).join(" — ") : "";
+ 
++  const blankRow = (columnCount: number) =>
++    `<tr>${Array.from({ length: columnCount }, () => "<td></td>").join("")}</tr>`;
++
+   const renderRows = (items: MemoPrintItem[], offset: number) =>
+-    items
+-      .map((item, index) => {
+-        const lineTotal =
+-          Number(item.quantity || 0) * Number(item.unitPrice || 0);
++    Array.from({ length: 11 }, (_, index) => {
++      const item = items[index];
++      if (!item) return blankRow(8);
++      const lineTotal =
++        Number(item.quantity || 0) * Number(item.unitPrice || 0);
+ 
+-        const description = item.notes?.trim() || item.description || "";
++      const description = item.notes?.trim() || item.description || "";
+ 
+-        const cardNumber = item.cardNumber || "";
++      const cardNumber = item.cardNumber || "";
+ 
+-        const generalNotes =
+-          offset === 0 && index === 0 ? generalMemoNotes : "";
++      const generalNotes =
++        offset === 0 && index === 0 ? generalMemoNotes : "";
+ 
+-        return `<tr>
++      return `<tr>
+         <td>${offset + index + 1}</td>
+         <td>${escapeHtml(displayCode(item.code))}</td>
+         <td class="item-name">${escapeHtml(item.name)}</td>
+@@ -159,8 +167,7 @@ export function buildMemoPrintHtml(memo: PrintableMemo) {
+         <td>${escapeHtml(cardNumber)}</td>
+         <td>${escapeHtml(generalNotes)}</td>
+       </tr>`;
+-      })
+-      .join("");
++    }).join("");
+ 
+   const renderPriceGridCell = (
+     value: string | number | null | undefined,
+@@ -181,7 +188,7 @@ export function buildMemoPrintHtml(memo: PrintableMemo) {
+   };
+ 
+   const renderTransferTable = (items: MemoPrintItem[], offset: number) => {
+-    const rows = Array.from({ length: 11 }, (_, index) => {
++    const itemRows = Array.from({ length: 11 }, (_, index) => {
+       const item = items[index];
+       const serial = item ? String(offset + index + 1) : "";
+       const name = item ? escapeHtml(item.name) : "";
+@@ -211,6 +218,17 @@ export function buildMemoPrintHtml(memo: PrintableMemo) {
+     }).join("");
+     //<colgroup><col style="width:4%"/><col style="width:13%"/><col style="width:7%"/><col style="width:13%"/><col style="width:6%"/><col style="width:6%"/><col style="width:7%"/><col style="width:8%"/><col style="width:8%"/><col style="width:4%"/><col style="width:12%"/><col style="width:12%"/><col style="width:6%"/><col style="width:6%"/><col style="width:7%"/></colgroup>
+ 
++    const pagePriceTotal = items.reduce(
++      (sum, item) => sum + Number(item.unitPrice || 0),
++      0
++    );
++    const pageValueTotal = items.reduce(
++      (sum, item) =>
++        sum + Number(item.quantity || 0) * Number(item.unitPrice || 0),
++      0
++    );
++    const totalRow = `<tr class="memo-total-row" style="font-weight:700"><td colspan="7">المجموع</td>${renderPriceGridCell(pagePriceTotal || "", 6)}${renderPriceGridCell(pageValueTotal || "", 8)}<td colspan="6"></td></tr>`;
++    const rows = `${itemRows}${totalRow}`;
+     return `<table class="official-table transfer-table">
+ <colgroup>
+   <col style="width:5%"/>
+@@ -234,30 +252,27 @@ export function buildMemoPrintHtml(memo: PrintableMemo) {
+   };
+ 
+   const renderPurchaseRows = (items: MemoPrintItem[], offset: number) =>
+-    items.length
+-      ? items
+-          .map((item, index) => {
+-            const lineTotal =
+-              Number(item.quantity || 0) * Number(item.unitPrice || 0);
+-            const description = item.notes?.trim() || item.description || "";
+-            const generalNotes =
+-              offset === 0 && index === 0 ? generalMemoNotes : "";
+-            return `<tr><td>${offset + index + 1}</td><td>${escapeHtml(displayCode(item.code))}</td><td class="item-name">${escapeHtml(item.name)}</td><td>${escapeHtml(description)}</td><td>${escapeHtml(item.unit)}</td><td>${escapeHtml(formatPrintNumber(item.quantity))}</td>${renderPriceGridCell(item.unitPrice, 6)}${renderPriceGridCell(lineTotal || "", 8)}<td>${escapeHtml(item.cardNumber || "")}</td><td>${escapeHtml(generalNotes)}</td></tr>`;
+-          })
+-          .join("")
+-      : '<tr><td colspan="10">&nbsp;</td></tr>';
++    Array.from({ length: 11 }, (_, index) => {
++      const item = items[index];
++      if (!item) return blankRow(10);
++      const lineTotal =
++        Number(item.quantity || 0) * Number(item.unitPrice || 0);
++      const description = item.notes?.trim() || item.description || "";
++      const generalNotes =
++        offset === 0 && index === 0 ? generalMemoNotes : "";
++      return `<tr><td>${offset + index + 1}</td><td>${escapeHtml(displayCode(item.code))}</td><td class="item-name">${escapeHtml(item.name)}</td><td>${escapeHtml(description)}</td><td>${escapeHtml(item.unit)}</td><td>${escapeHtml(formatPrintNumber(item.quantity))}</td>${renderPriceGridCell(item.unitPrice, 6)}${renderPriceGridCell(lineTotal || "", 8)}<td>${escapeHtml(item.cardNumber || "")}</td><td>${escapeHtml(generalNotes)}</td></tr>`;
++    }).join("") +
++    `<tr class="memo-total-row" style="font-weight:700"><td colspan="6">المجموع</td>${renderPriceGridCell(items.reduce((sum, item) => sum + Number(item.unitPrice || 0), 0) || "", 6)}${renderPriceGridCell(items.reduce((sum, item) => sum + Number(item.quantity || 0) * Number(item.unitPrice || 0), 0) || "", 8)}<td colspan="2"></td></tr>`;
+ 
+   const renderDeliveryRows = (items: MemoPrintItem[], offset: number) =>
+-    items.length
+-      ? items
+-          .map((item, index) => {
+-            const description = item.notes?.trim() || item.description || "";
+-            const generalNotes =
+-              offset === 0 && index === 0 ? generalMemoNotes : "";
+-            return `<tr><td>${offset + index + 1}</td><td>${escapeHtml(displayCode(item.code))}</td><td class="item-name">${escapeHtml(item.name)}</td><td>${escapeHtml(description)}</td><td>${escapeHtml(item.unit)}</td><td>${escapeHtml(formatPrintNumber(item.quantity))}</td><td></td><td></td><td>${escapeHtml(item.cardNumber || "")}</td><td>${escapeHtml(generalNotes)}</td></tr>`;
+-          })
+-          .join("")
+-      : '<tr><td colspan="10">&nbsp;</td></tr>';
++    Array.from({ length: 11 }, (_, index) => {
++      const item = items[index];
++      if (!item) return blankRow(10);
++      const description = item.notes?.trim() || item.description || "";
++      const generalNotes =
++        offset === 0 && index === 0 ? generalMemoNotes : "";
++      return `<tr><td>${offset + index + 1}</td><td>${escapeHtml(displayCode(item.code))}</td><td class="item-name">${escapeHtml(item.name)}</td><td>${escapeHtml(description)}</td><td>${escapeHtml(item.unit)}</td><td>${escapeHtml(formatPrintNumber(item.quantity))}</td><td></td><td></td><td>${escapeHtml(item.cardNumber || "")}</td><td>${escapeHtml(generalNotes)}</td></tr>`;
++    }).join("");
+ 
+   const renderTable = (items: MemoPrintItem[], offset: number) => {
+     if (isTransfer) return renderTransferTable(items, offset);
+@@ -294,14 +309,15 @@ export function buildMemoPrintHtml(memo: PrintableMemo) {
+       ? `<footer class="memo-footer purchase-footer" style="font-size:15px;line-height:1.6"><p style="margin:2mm 0">فقط كمية وقدرها ....................................................... وقيمتها مبلغ ....................................................</p><p style="margin:2mm 0">تم استلام المواد المبينة أعلاه وفقاً للمواصفات المحددة في ........................................ رقم&nbsp;&nbsp;(${purchaseInvoiceNumber})&nbsp;&nbsp;تاريخ&nbsp;&nbsp;${purchaseInvoiceDate}</p><p style="margin:2mm 0">ويجري استلامها في .................................... وتم تسجيلها في بطاقات المستودع المشار إليها</p><section class="signature-area purchase-signature-area" style="grid-template-columns:1fr 1fr;direction:ltr;gap:0;margin:8mm auto 0;width:64%"><div class="storekeeper" style="text-align:right;direction:rtl"><p>أمين المستودع المستلم</p><p>الاسم:</p><p>التوقيع:</p></div><div class="recipient" style="text-align:right;direction:rtl"><p>المسلم</p><p>الاسم:</p><p>التوقيع:</p></div></section></footer>`
+       : `<footer class="memo-footer"><div class="total-line"><strong>قيمة مجموعها :</strong><span>${showPrices ? escapeHtml(formatPrintNumber(memo.items.reduce((sum, item) => sum + Number(item.quantity || 0) * Number(item.unitPrice || 0), 0) || "")) : ""}</span></div><p>${footerAction} :</p><p>تم تسجيل المواد المبينة أعلاه في بطاقات المستودع أصولاً</p><p>وتم تسجيلها في بطاقات المستودع أصولاً</p><section class="signature-area"><div class="storekeeper"><p>أمين المستودع</p><p>الاسم :</p><p>التوقيع :</p></div><div class="recipient"><p>${recipientLabel} :</p><p>الاسم :</p><p>الوظيفة :</p><p>التوقيع :</p></div></section></footer>`;
+ 
++  const rowsPerPage = 11;
+   const pageItems = Array.from(
+-    { length: Math.max(1, Math.ceil(memo.items.length / 11)) },
+-    (_, pageIndex) => memo.items.slice(pageIndex * 11, pageIndex * 11 + 11)
++    { length: Math.max(1, Math.ceil(memo.items.length / rowsPerPage)) },
++    (_, pageIndex) =>
++      memo.items.slice(pageIndex * rowsPerPage, pageIndex * rowsPerPage + rowsPerPage)
+   );
+   const pages = pageItems
+     .map((items, pageIndex) => {
+       const isFirst = pageIndex === 0;
+-      const isLast = pageIndex === pageItems.length - 1;
+       const intro = isFirst
+         ? isTransfer
+           ? `<p class="memo-intro transfer-intro" style="text-align:center;direction:rtl;white-space:pre-wrap">بتاريخ ${escapeHtml(transferMemoDate)} تم تركيب المواد المبينة فيما يلي والواردة بموجب الفاتورة رقم ( ${transferInvoiceNumber} ) تاريخ ${escapeHtml(transferInvoiceDate)} من ${transferPartyName} وركبت على المادة رقم             نوع        والعائدة           وسلمت القطع التبديلية المنسقة إلى أمين مستودع المواد التالفة كما يلي:</p>`
+@@ -310,15 +326,15 @@ export function buildMemoPrintHtml(memo: PrintableMemo) {
+           : isPurchase
+             ? `<p class="memo-intro purchase-intro">إن المواد المذكورة أدناه وردت من&nbsp;&nbsp;${purchasePartyName}&nbsp;&nbsp;التاريخ&nbsp;&nbsp;${purchaseMemoDate}</p><p class="memo-reference purchase-reference">بموجب الفاتورة رقم&nbsp;&nbsp;(${purchaseInvoiceNumber})&nbsp;&nbsp;تاريخ&nbsp;&nbsp;${purchaseInvoiceDate}</p>`
+           : inbound
+-            ? `<p class="memo-intro">إن المواد المذكورة أدناه ${partyPhrase}&nbsp;&nbsp;${escapeHtml(memo.partyName)}</p><p class="memo-reference">بموجب ${referenceLabel}&nbsp;&nbsp;${escapeHtml(memo.referenceNumber || memo.memoNumber)}&nbsp;&nbsp;تاريخ&nbsp;&nbsp;${escapeHtml(memoDate)}<br/>وبموجب رقم الطلب&nbsp;&nbsp;${escapeHtml(memo.orderNumber)}&nbsp;&nbsp;تاريخ&nbsp;&nbsp;${escapeHtml(orderDate)}</p>`
+-            : `<p class="memo-intro delivery-intro">تم تسليم المواد المذكورة إلى ${escapeHtml(memo.partyName?.trim() || "............................")}</p><p class="memo-reference delivery-reference">بموجب طلب مواد رقم&nbsp;&nbsp;${escapeHtml(memo.orderNumber?.trim() || "................................................")}&nbsp;&nbsp;تاريخ&nbsp;&nbsp;${memo.orderDate ? escapeHtml(dateValue(memo.orderDate)) : "/&nbsp;&nbsp;/&nbsp;&nbsp;200"}</p>`
++            ? `<p class="memo-intro">إن المواد المذكورة أدناه ${partyPhrase}&nbsp;&nbsp;${escapeHtml(memo.partyName)}</p><p class="memo-reference">بموجب ${referenceLabel}&nbsp;&nbsp;${escapeHtml(memo.referenceNumber || "")}&nbsp;&nbsp;تاريخ&nbsp;&nbsp;${escapeHtml(memoDate)}<br/>وبموجب رقم الطلب&nbsp;&nbsp;${escapeHtml(memo.orderNumber)}&nbsp;&nbsp;تاريخ&nbsp;&nbsp;${escapeHtml(orderDate)}</p>`
++            : `<p class="memo-intro delivery-intro">تم تسليم المواد المذكورة إلى ${escapeHtml(memo.partyName?.trim() || "............................")}</p><p class="memo-reference delivery-reference">بموجب طلب مواد رقم&nbsp;&nbsp;${escapeHtml(memo.orderNumber?.trim() || "................................................")}&nbsp;&nbsp;تاريخ&nbsp;&nbsp;${memo.orderDate ? escapeHtml(dateValue(memo.orderDate)) : "/&nbsp;&nbsp;/&nbsp;&nbsp;200"}<br/>بموجب الفاتورة رقم&nbsp;&nbsp;(${deliveryInvoiceNumber})&nbsp;&nbsp;تاريخ&nbsp;&nbsp;${deliveryInvoiceDate}</p>`
+         : "";
+-      return `<main class="memo-sheet${isTransfer ? " transfer-memo" : ""} ${isFirst ? "memo-first-page" : "memo-continuation-page"}">${renderHeader()}${intro}${renderTable(items, pageIndex * 11)}${isLast ? renderFooter() : ""}</main>`;
++      return `<main class="memo-sheet${isTransfer ? " transfer-memo" : ""} ${isFirst ? "memo-first-page" : "memo-continuation-page"}">${renderHeader()}${intro}${renderTable(items, pageIndex * rowsPerPage)}${renderFooter()}</main>`;
+     })
+     .join("");
+ 
+   return `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"/><title>${title}</title><style>
+-    @page{size:A4 ${isTransfer ? "landscape" : "portrait"};margin:7mm}*{box-sizing:border-box}html,body{margin:0;min-height:100%;background:#e7edf1;color:#000}body{font-family:"Times New Roman",Tahoma,Arial,sans-serif}.preview-toolbar{position:sticky;top:0;z-index:10;display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 18px;background:#163c5b;color:#fff;font-family:Tahoma,Arial,sans-serif;box-shadow:0 2px 8px #0003}.preview-toolbar strong{font-size:14px}.preview-toolbar span{margin-right:9px;font-size:12px;color:#d6ecfa}.preview-actions{display:flex;align-items:center;gap:8px}.preview-actions button{cursor:pointer;border:1px solid #9fd9f6;border-radius:5px;padding:8px 15px;background:#fff;color:#07518e;font-weight:700}.preview-page-controls{display:flex;align-items:center;gap:6px}.preview-page-controls span{min-width:82px;text-align:center;font-size:12px}.preview-page-controls button:disabled{cursor:not-allowed;opacity:.45}.preview-actions .print-now{background:#0a7aba;color:#fff;border-color:#0a7aba}.memo-sheet{page-break-after:always;break-after:page;width:${pageWidth};min-height:${pageHeight};margin:18px auto;background:#fff;padding:16mm 13mm 14mm 24mm;box-shadow:0 1px 5px #0004;font-size:15px;line-height:1.8}.memo-sheet:last-of-type{page-break-after:auto;break-after:auto}.memo-sheet{break-inside:avoid;page-break-inside:avoid}.memo-header{display:grid;grid-template-columns:1fr 1.1fr 1fr;align-items:start;padding-left:10mm}.government{font-size:23px;font-weight:700;line-height:1.45;text-align:right}.government-lines{display:inline-block;text-align:center}.government-lines span{display:block;font-size:18px;text-align:center}.memo-title{text-align:center;padding-top:13px}.memo-title h1{margin:0;font-size:26px;line-height:1.3}.memo-title p{margin:5px 0 0;font-size:15px}.memo-meta{text-align:left;font-size:17px;line-height:1.85}.memo-meta p{margin:0}.delivery-meta{text-align:right;direction:rtl}.memo-intro{margin:23px 0 5px;text-align:center;font-size:18px}.transfer-intro{text-align:right;line-height:1.7}.transfer-signatures{display:grid;grid-template-columns:1fr 1fr;gap:20mm 25mm;margin-top:18mm;font-size:15px}.transfer-signatures>div{min-height:28mm;text-align:center}.transfer-signatures>div:nth-child(2),.transfer-signatures>div:nth-child(4){text-align:right}.transfer-footer{font-size:15px;line-height:1.8}.memo-reference{margin:0 0 21px;text-align:center;font-size:17px;line-height:1.9}.delivery-table th,.delivery-table td{padding:2px 1px}.delivery-footer{font-size:14px;line-height:1.55}.delivery-footer p{margin:2mm 0}.delivery-condition,.delivery-stock-note{text-align:right}.delivery-reference-number{font-weight:700}.delivery-recipient{position:relative;left:-10%;width:48%;margin:5mm auto 2mm 0;text-align:right;direction:rtl;line-height:1.4}.delivery-storekeeper{position:relative;left:-10%;width:48%;margin:2mm auto 0 0;text-align:right;direction:rtl;line-height:1.4}.delivery-divider{height:0;border:0;border-top:1px solid #000;margin:1mm 0 2mm}.official-table{width:100%;border-collapse:collapse;table-layout:fixed}.official-table th,.official-table td{border:1px solid #000;text-align:center;vertical-align:middle;padding:3px}.official-table thead{display:table-header-group}.official-table tr{break-inside:avoid;page-break-inside:avoid}.official-table th{font-size:15px;font-weight:700;line-height:1.25}.official-table td{height:25px;font-size:14px}.price-grid-cell{padding:0!important}.price-grid-cell>div{display:grid;direction:rtl;width:100%;height:100%}.price-grid-6>div{grid-template-columns:repeat(6,1fr)}.price-grid-8>div{grid-template-columns:repeat(8,1fr)}.price-grid-cell span{display:flex;align-items:center;justify-content:center;min-height:100%;border-left:1px solid #000;padding:3px 1px}.price-grid-cell span:last-child{border-left:0}.official-table .item-name{text-align:right;font-weight:700}.transfer-table{font-size:12px;direction:rtl}.transfer-table th,.transfer-table td{padding:2px 1px}.transfer-table .transfer-name,.transfer-table .transfer-material-name{font-weight:700;text-align:center}.transfer-table th{vertical-align:middle}.transfer-table th{font-size:11px;line-height:1.1}.transfer-table td{height:23px;font-size:11px}.transfer-table .item-name{text-align:center}.transfer-table th.serial-column-title{width:10%;padding:2px 1px;white-space:normal}.official-table th.serial-column-title span{display:inline-block;white-space:nowrap;line-height:1.15;direction:rtl}.memo-footer{font-size:17px;line-height:2}.memo-footer p{margin:6px 0}.total-line{display:flex;justify-content:center;gap:12px;margin:9mm 0 13mm}.signature-area{display:grid;grid-template-columns:1fr 1fr;gap:90px;margin-top:46mm;font-weight:700}.signature-area p{margin:7px 0}.storekeeper{text-align:center}.recipient{text-align:right}@media print{.preview-page-controls{display:none!important}.memo-sheet{display:block!important}html,body{background:#fff}.preview-toolbar{display:none}.memo-sheet{width:auto;min-height:${printPageHeight};margin:0;padding:2mm 3mm;box-shadow:none;font-size:12px;line-height:1.25}.memo-header{padding-left:4mm}.government{font-size:17px}.government-lines span{font-size:13px}.memo-title{padding-top:2px}.memo-title h1{font-size:21px}.memo-title p{margin:2px 0 0;font-size:12px}.memo-meta{font-size:12px;line-height:1.45}.memo-intro{margin:5px 0 2px;font-size:12px}.memo-reference{margin:0 0 5px;font-size:11px;line-height:1.35}.delivery-footer{font-size:11px;line-height:1.35}.delivery-footer p{margin:1mm 0}.delivery-recipient,.delivery-storekeeper{margin-top:2mm;margin-bottom:1mm}.official-table th,.official-table td{border-color:#000!important;padding:1px}.official-table th{font-size:10px;line-height:1.05}.official-table td{height:17px;font-size:10px;line-height:1.05}.price-grid-cell span{padding:1px}.transfer-table th,.transfer-table td{font-size:8px;padding:1px}.transfer-table td{height:16px}.transfer-signatures{gap:3mm 6mm;margin-top:3mm!important;font-size:9px}.transfer-memo .transfer-signature-row{gap:3mm!important}.transfer-memo .transfer-signature-row>div{min-height:12mm!important}.transfer-footer{font-size:9px}.memo-footer{font-size:14px;line-height:1.45}.total-line{margin:4mm 0 6mm}.signature-area{margin-top:28mm}}
++    @page{size:A4 ${isTransfer ? "landscape" : "portrait"};margin:7mm}*{box-sizing:border-box}html,body{margin:0;min-height:100%;background:#e7edf1;color:#000}body{font-family:"Times New Roman",Tahoma,Arial,sans-serif}.preview-toolbar{position:sticky;top:0;z-index:10;display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 18px;background:#163c5b;color:#fff;font-family:Tahoma,Arial,sans-serif;box-shadow:0 2px 8px #0003}.preview-toolbar strong{font-size:14px}.preview-toolbar span{margin-right:9px;font-size:12px;color:#d6ecfa}.preview-actions{display:flex;align-items:center;gap:8px}.preview-actions button{cursor:pointer;border:1px solid #9fd9f6;border-radius:5px;padding:8px 15px;background:#fff;color:#07518e;font-weight:700}.preview-page-controls{display:flex;align-items:center;gap:6px}.preview-page-controls span{min-width:82px;text-align:center;font-size:12px}.preview-page-controls button:disabled{cursor:not-allowed;opacity:.45}.preview-actions .print-now{background:#0a7aba;color:#fff;border-color:#0a7aba}.memo-sheet{page-break-after:always;break-after:page;width:${pageWidth};min-height:${pageHeight};margin:18px auto;background:#fff;padding:16mm 13mm 14mm 24mm;box-shadow:0 1px 5px #0004;font-size:15px;line-height:1.8}.memo-sheet:last-of-type{page-break-after:auto;break-after:auto}.memo-sheet{break-inside:avoid;page-break-inside:avoid}.memo-header{display:grid;grid-template-columns:1fr 1.1fr 1fr;align-items:start;padding-left:10mm}.government{font-size:23px;font-weight:700;line-height:1.45;text-align:right}.government-lines{display:inline-block;text-align:center}.government-lines span{display:block;font-size:18px;text-align:center}.memo-title{text-align:center;padding-top:13px}.memo-title h1{margin:0;font-size:26px;line-height:1.3}.memo-title p{margin:5px 0 0;font-size:15px}.memo-meta{text-align:left;font-size:17px;line-height:1.85}.memo-meta p{margin:0}.delivery-meta{text-align:right;direction:rtl}.memo-intro{margin:23px 0 5px;text-align:center;font-size:18px}.transfer-intro{text-align:right;line-height:1.7}.transfer-signatures{display:grid;grid-template-columns:1fr 1fr;gap:20mm 25mm;margin-top:18mm;font-size:15px}.transfer-signatures>div{min-height:28mm;text-align:center}.transfer-signatures>div:nth-child(2),.transfer-signatures>div:nth-child(4){text-align:right}.transfer-footer{font-size:15px;line-height:1.8}.memo-reference{margin:0 0 21px;text-align:center;font-size:17px;line-height:1.9}.delivery-table th,.delivery-table td{padding:2px 1px}.delivery-footer{font-size:14px;line-height:1.55}.delivery-footer p{margin:2mm 0}.delivery-condition,.delivery-stock-note{text-align:right}.delivery-reference-number{font-weight:700}.delivery-recipient{position:relative;left:-10%;width:48%;margin:5mm auto 2mm 0;text-align:right;direction:rtl;line-height:1.4}.delivery-storekeeper{position:relative;left:-10%;width:48%;margin:2mm auto 0 0;text-align:right;direction:rtl;line-height:1.4}.delivery-divider{height:0;border:0;border-top:1px solid #000;margin:1mm 0 2mm}.official-table{width:100%;border-collapse:collapse;table-layout:fixed}.official-table th,.official-table td{border:1px solid #000;text-align:center;vertical-align:middle;padding:3px}.official-table thead{display:table-header-group}.official-table tr{break-inside:avoid;page-break-inside:avoid}.official-table th{font-size:15px;font-weight:700;line-height:1.25}.official-table td{height:25px;font-size:14px}.price-grid-cell{padding:0!important}.price-grid-cell>div{display:grid;direction:rtl;width:100%;height:100%}.price-grid-6>div{grid-template-columns:repeat(6,1fr)}.price-grid-8>div{grid-template-columns:repeat(8,1fr)}.price-grid-cell span{display:flex;align-items:center;justify-content:center;min-height:100%;border-left:1px solid #000;padding:3px 1px}.price-grid-cell span:last-child{border-left:0}.official-table .item-name{text-align:right;font-weight:700}.transfer-table{font-size:12px;direction:rtl}.transfer-table th,.transfer-table td{padding:2px 1px}.transfer-table .transfer-name,.transfer-table .transfer-material-name{font-weight:700;text-align:center}.transfer-table th{vertical-align:middle}.transfer-table th{font-size:11px;line-height:1.1}.transfer-table td{height:23px;font-size:11px}.transfer-table .item-name{text-align:center}.transfer-table th.serial-column-title{width:10%;padding:2px 1px;white-space:normal}.official-table th.serial-column-title span{display:inline-block;white-space:nowrap;line-height:1.15;direction:rtl}.memo-footer{font-size:17px;line-height:2}.memo-footer p{margin:6px 0}.total-line{display:flex;justify-content:center;gap:12px;margin:9mm 0 13mm}.signature-area{display:grid;grid-template-columns:1fr 1fr;gap:90px;margin-top:46mm;font-weight:700}.signature-area p{margin:7px 0}.storekeeper{text-align:center}.recipient{text-align:right}@media print{.preview-page-controls{display:none!important}.memo-sheet{display:flex!important;flex-direction:column}html,body{background:#fff}.preview-toolbar{display:none}.memo-sheet{width:auto;height:${printPageHeight};min-height:${printPageHeight};margin:0;padding:2mm 3mm;box-shadow:none;font-size:12px;line-height:1.25}.memo-sheet:not(.transfer-memo)>.official-table{flex:1 1 auto;min-height:0}.memo-header{padding-left:4mm}.government{font-size:17px}.government-lines span{font-size:13px}.memo-title{padding-top:2px}.memo-title h1{font-size:21px}.memo-title p{margin:2px 0 0;font-size:12px}.memo-meta{font-size:12px;line-height:1.45}.memo-intro{margin:5px 0 2px;font-size:12px}.memo-reference{margin:0 0 5px;font-size:11px;line-height:1.35}.delivery-footer{font-size:11px;line-height:1.35}.delivery-footer p{margin:1mm 0}.delivery-recipient,.delivery-storekeeper{margin-top:2mm;margin-bottom:1mm}.official-table th,.official-table td{border-color:#000!important;padding:1px}.official-table th{font-size:10px;line-height:1.05}.official-table td{height:17px;font-size:10px;line-height:1.05}.price-grid-cell span{padding:1px}.transfer-table th,.transfer-table td{font-size:8px;padding:1px}.transfer-table td{height:16px}.transfer-signatures{gap:3mm 6mm;margin-top:3mm!important;font-size:9px}.transfer-memo .transfer-signature-row{gap:3mm!important}.transfer-memo .transfer-signature-row>div{min-height:12mm!important}.transfer-footer{font-size:9px}.memo-footer{font-size:14px;line-height:1.45}.total-line{margin:4mm 0 6mm}.signature-area{margin-top:28mm}}
+   .delivery-recipient,.delivery-storekeeper{direction:rtl;text-align:right}</style></head><body>
+   <header class="preview-toolbar"><div><strong>معاينة قبل الطباعة — ${title}</strong><span>كل صفحة تحتوي على 11 بندًا. تنقّل بين الصفحات ثم اضغط «إرسال إلى الطابعة».</span></div><div class="preview-actions"><div class="preview-page-controls"><button id="previous-page" type="button">السابق</button><span id="page-indicator">صفحة 1 من ${pageItems.length}</span><button id="next-page" type="button">التالي</button></div><button id="close-preview" type="button">إغلاق</button><button id="print-now" class="print-now" type="button">إرسال إلى الطابعة</button></div></header>
+   ${pages}
+diff --git a/client/src/pages/MemoDetails.tsx b/client/src/pages/MemoDetails.tsx
+index e9cf3f0..9484f94 100644
+--- a/client/src/pages/MemoDetails.tsx
++++ b/client/src/pages/MemoDetails.tsx
+@@ -226,9 +226,7 @@ export default function MemoDetailsPage({ byNumber = false }: MemoDetailsPagePro
+     ["تاريخ الطلب", memo.orderDate ? new Date(memo.orderDate).toLocaleDateString("ar") : "—"],
+     ["رقم الفاتورة", memo.invoiceNumber || "—"],
+     ["تاريخ الفاتورة", memo.invoiceDate ? new Date(memo.invoiceDate).toLocaleDateString("ar") : "—"],
+-    ...((classification === "purchase" || classification === "transfer")
+-      ? [["الرقم المالي", memo.referenceNumber || memoNumber]]
+-      : []),
++    ["الرقم المالي", memo.referenceNumber || "—"],
+   ];
+ 
+   return (
+@@ -419,4 +417,4 @@ export default function MemoDetailsPage({ byNumber = false }: MemoDetailsPagePro
+       </Card>
+     </div>
+   );
+-}
+\ No newline at end of file
++}
+diff --git a/client/src/pages/Memos.tsx b/client/src/pages/Memos.tsx
+index 913862f..9c72827 100644
+--- a/client/src/pages/Memos.tsx
++++ b/client/src/pages/Memos.tsx
+@@ -3646,6 +3646,7 @@ import {
+ } from "@shared/memoClassification";
+ import { filterMaterials } from "@shared/materialSearch";
+ import { filterMemos } from "@shared/memoSearch";
++import { MEMOS_PER_FOLDER } from "@shared/memoSerial";
+ 
+ const statusLabel = {
+   draft: "مسودة",
+@@ -3728,9 +3729,7 @@ export default function MemosPage({
+     : transferMode
+       ? "transfer"
+       : outboundClassification;
+-  const automaticSerialNumber =
+-    (inbound && draftClassification === "return") ||
+-    (!inbound && draftClassification === "adjustment");
++  const automaticSerialNumber = true;
+   const previousAutomaticSerialMode = useRef(automaticSerialNumber);
+   const [memoNotes, setMemoNotes] = useState("");
+   const [lines, setLines] = useState<Line[]>([emptyLine()]);
+@@ -4100,7 +4099,7 @@ export default function MemosPage({
+     openQuickMaterial();
+   };
+   const priceAllowed = memoClassificationHasPrice(draftClassification);
+-  const hasFinancialNumber = (inbound && !inboundEntry) || transferMode;
++  const hasFinancialNumber = true;
+   useEffect(() => {
+     const memo = editQuery.data;
+     if (editTargetId === null || !memo) return;
+@@ -4170,7 +4169,12 @@ export default function MemosPage({
+   ]);
+   useEffect(() => {
+     if (!open || editTargetId !== null) return;
+-    if (automaticSerialNumber) setMemoNumber(nextSerialNumber ?? "");
++    if (automaticSerialNumber)
++      setMemoNumber(
++        nextSerialNumber && Number(nextSerialNumber) <= MEMOS_PER_FOLDER
++          ? nextSerialNumber
++          : ""
++      );
+     else if (previousAutomaticSerialMode.current) setMemoNumber("");
+     previousAutomaticSerialMode.current = automaticSerialNumber;
+   }, [automaticSerialNumber, editTargetId, nextSerialNumber, open]);
+@@ -4204,16 +4208,22 @@ export default function MemosPage({
+       }))
+       .filter(item => item.materialId > 0 && item.quantity > 0);
+     const normalizedMemoNumber = memoNumber.trim();
+-    if (!warehouseId || !normalizedMemoNumber) {
+-      toast.error("أدخل رقم المذكرة واختر المستودع.");
++    const normalizedFinancialNumber = referenceNumber.trim();
++    if (!warehouseId || !normalizedMemoNumber || !folderNumber.trim()) {
++      toast.error("أدخل الرقم التسلسلي ورقم المجلد واختر المستودع.");
+       return;
+     }
+     if (
+       automaticSerialNumber &&
+       (!/^\d+$/.test(normalizedMemoNumber) ||
+-        Number(normalizedMemoNumber) < 1)
++        Number(normalizedMemoNumber) < 1 ||
++        Number(normalizedMemoNumber) > MEMOS_PER_FOLDER)
+     ) {
+-      toast.error("الرقم المتسلسل يجب أن يكون رقماً موجباً.");
++      toast.error(`يجب أن يكون الرقم المتسلسل بين 1 و${MEMOS_PER_FOLDER}.`);
++      return;
++    }
++    if (!normalizedFinancialNumber) {
++      toast.error("أدخل الرقم المالي يدويًا.");
+       return;
+     }
+     const duplicate = rows.find(
+@@ -4240,14 +4250,14 @@ export default function MemosPage({
+       memoDate: new Date(`${memoDate}T00:00:00`),
+       warehouseId: Number(warehouseId),
+       partyId: partyId ? Number(partyId) : undefined,
+-      folderNumber: folderNumber || undefined,
++      folderNumber: folderNumber.trim(),
+       orderNumber: orderNumber || undefined,
+       orderDate: orderDate ? new Date(`${orderDate}T00:00:00`) : undefined,
+       invoiceNumber: invoiceNumber || undefined,
+       invoiceDate: invoiceDate
+         ? new Date(`${invoiceDate}T00:00:00`)
+         : undefined,
+-      referenceNumber: hasFinancialNumber ? normalizedMemoNumber : undefined,
++      referenceNumber: normalizedFinancialNumber,
+       notes: `${memoClassificationLabel(draftClassification)} — ${memoClassificationDescription(draftClassification)}${memoNotes.trim() ? ` — ${memoNotes.trim()}` : ""}`,
+       items,
+     };
+@@ -4255,16 +4265,22 @@ export default function MemosPage({
+       updateMutation.mutate({ id: editTargetId, ...mutationInput });
+     else createMutation.mutate(mutationInput);
+   };
++  const includeInvoiceFields = inbound || transferMode;
+   const fields = [
+     ["الرقم المتسلسل", memoNumber, setMemoNumber, "text"],
++    ["الرقم المالي", referenceNumber, setReferenceNumber, "text"],
+     ["التاريخ", memoDate, setMemoDate, "date"],
+     ["المستودع", warehouseId, setWarehouseId, "warehouse"],
+     ["الجهة / المورد", partyId, setPartyId, "party"],
+     ["رقم المجلد", folderNumber, setFolderNumber, "text"],
+     ["رقم الطلب", orderNumber, setOrderNumber, "text"],
+     ["تاريخ الطلب", orderDate, setOrderDate, "date"],
+-    ["رقم الفاتورة", invoiceNumber, setInvoiceNumber, "text"],
+-    ["تاريخ الفاتورة", invoiceDate, setInvoiceDate, "date"],
++    ...(includeInvoiceFields
++      ? ([
++          ["رقم الفاتورة", invoiceNumber, setInvoiceNumber, "text"],
++          ["تاريخ الفاتورة", invoiceDate, setInvoiceDate, "date"],
++        ] as const)
++      : []),
+   ] as const;
+   const allowedPartyTypes =
+     inbound && !inboundEntry
+@@ -4673,14 +4689,18 @@ export default function MemosPage({
+         <div>
+           <p className="text-sm font-semibold" style={{ color: accent }}>
+             {inbound
+-              ? "توريد وإدخال"
++              ? inboundEntry
++                ? "إدخال المواد المُعادة"
++                : "توريد واستلام"
+               : transferMode
+                 ? "محضر تركيب وتنسيق"
+                 : "صرف وتسليم"}
+           </p>
+           <h1 className="mt-1 text-3xl font-extrabold tracking-tight">
+             {inbound
+-              ? "مذكرات الاستلام"
++              ? inboundEntry
++                ? "مذكرات الإدخال"
++                : "مذكرات الاستلام"
+               : transferMode
+                 ? "محضر تركيب وتنسيق"
+                 : "مذكرات التسليم"}
+@@ -4769,13 +4789,31 @@ export default function MemosPage({
+                         />
+                       ) : (
+                         <Input
+-                          required={label === "الرقم المتسلسل"}
++                          required={
++                            label === "الرقم المتسلسل" ||
++                            label === "الرقم المالي"
++                          }
++                          readOnly={
++                            label === "الرقم المتسلسل" && automaticSerialNumber
++                          }
+                           type={type}
+                           value={value}
+                           onChange={event => setValue(event.target.value)}
+                           className="mt-1 h-8 border-[#b8ddeb]"
+                         />
+                       )}
++                      {label === "الرقم المتسلسل" && (
++                        <p className="mt-1 text-[10px] text-[#4b7792]">
++                          {Number(nextSerialNumber) > MEMOS_PER_FOLDER
++                            ? `اكتمل الحد الأقصى (${MEMOS_PER_FOLDER} مذكرة). اختر رقم مجلد آخر.`
++                            : `يُولّد تلقائيًا من 1 إلى ${MEMOS_PER_FOLDER} حسب المجلد.`}
++                        </p>
++                      )}
++                      {label === "الرقم المالي" && (
++                        <p className="mt-1 text-[10px] text-[#4b7792]">
++                          يُدخل يدويًا ولا يرتبط بالرقم التسلسلي.
++                        </p>
++                      )}
+                     </div>
+                   ))}
+                 </div>
+diff --git a/client/src/pages/memoWorkflow.test.ts b/client/src/pages/memoWorkflow.test.ts
+index 879fbbe..878f2f6 100644
+--- a/client/src/pages/memoWorkflow.test.ts
++++ b/client/src/pages/memoWorkflow.test.ts
+@@ -202,14 +202,16 @@ describe("تجربة قوائم التبويبات والمذكرة", () => {
+     expect(memoSource).toContain("utils.memos.nextSerialNumber.invalidate()");
+   });
+ 
+-  it("يربط الرقم التلقائي برقم المجلد ويفصل الإدخال اليدوي عن التلقائي", () => {
+-    expect(memoSource).toContain("folderNumber: folderNumber");
+-    expect(memoSource).toContain("تلقائي حسب رقم المجلد");
+-    expect(memoSource).toContain("إدخال يدوي");
++  it("يولّد تسلسلاً لكل تصنيفات المذكرات ويطلب الرقم المالي يدويًا", () => {
++    expect(memoSource).toContain("const automaticSerialNumber = true;");
++    expect(memoSource).toContain('["الرقم المالي", referenceNumber, setReferenceNumber, "text"]');
++    expect(memoSource).toContain("referenceNumber: normalizedFinancialNumber");
++    expect(memoSource).toContain("MEMOS_PER_FOLDER");
+     expect(dbSource).toContain("getNextMemoSerialNumber(");
+-    expect(dbSource).toContain("eq(memos.folderNumber, normalizedFolder)");
+-    expect(dbSource).toContain("رقم المجلد مطلوب للمذكرات ذات الرقم التسلسلي التلقائي");
+-    expect(routerSource).toContain("folderNumber: z.string().trim().max(64).optional()");
++    expect(dbSource).toContain("nextAvailableMemoSerial(");
++    expect(dbSource).toContain("الرقم المالي مطلوب ويجب إدخاله يدويًا");
++    expect(dbSource).toContain("if (!folderNumber)");
++    expect(dbSource).toContain("if (!input.referenceNumber?.trim())");
+   });
+ 
+   it("يوفر بحث الجهة وإضافتها من رأس المذكرة ثم يختارها تلقائيًا", () => {
+diff --git a/server/db.ts b/server/db.ts
+index 9a38878..b6239da 100644
+--- a/server/db.ts
++++ b/server/db.ts
+@@ -5723,6 +5723,7 @@ import {
+   userWarehouses,
+   warehouses,
+ } from "../drizzle/schema";
++import { MEMOS_PER_FOLDER, nextAvailableMemoSerial } from "../shared/memoSerial";
+ import { ENV } from "./_core/env";
+ import { groupMaterialsByCode } from "./materialIdentity";
+ import { hashLocalPassword, isValidUsername, normalizeUsername } from "./localAuth";
+@@ -7325,13 +7326,6 @@ const legacyMemoClassification = (
+   return /إدخال مواد قديمة|إرجاع|مرتجع/.test(value) ? "return" : "purchase";
+ };
+ 
+-const usesAutomaticSerial = (
+-  type: "inbound" | "outbound",
+-  classification: MemoClassification
+-) =>
+-  (type === "inbound" && classification === "return") ||
+-  (type === "outbound" && classification === "adjustment");
+-
+ export async function listMemos(type: "inbound" | "outbound", limit = 60) {
+   const db = await getDb();
+   if (!db) return [];
+@@ -7551,8 +7545,8 @@ export async function getMemoReconciliation(memoId: number) {
+ }
+ 
+ export async function getNextMemoSerialNumber(
+-  type: "inbound" | "outbound",
+-  classification: MemoClassification,
++  type: "inbound" | "outbound" = "inbound",
++  _classification: MemoClassification = "purchase",
+   folderNumber?: string
+ ) {
+   const db = await getDb();
+@@ -7560,16 +7554,15 @@ export async function getNextMemoSerialNumber(
+   const normalizedFolder = folderNumber?.trim();
+   if (!normalizedFolder) return "1";
+   const rows = await db
+-    .select({ memoNumber: memos.memoNumber, notes: memos.notes })
++    .select({ memoNumber: memos.memoNumber })
+     .from(memos)
+     .where(
+       and(eq(memos.type, type), eq(memos.folderNumber, normalizedFolder))
+     );
+-  const serials = rows
+-    .filter(row => legacyMemoClassification(type, row.notes) === classification)
+-    .map(row => Number(row.memoNumber))
+-    .filter(serial => Number.isInteger(serial) && serial > 0);
+-  return String((serials.length ? Math.max(...serials) : 0) + 1);
++  return String(
++    nextAvailableMemoSerial(rows.map(row => row.memoNumber)) ??
++      MEMOS_PER_FOLDER + 1
++  );
+ }
+ 
+ export async function getNextMemoId() {
+@@ -7652,21 +7645,26 @@ export async function createMemo(input: {
+     const postedAt = new Date();
+     const memoNumber = input.memoNumber.trim();
+     const folderNumber = input.folderNumber?.trim() || "";
+-    const automaticSerial = usesAutomaticSerial(input.type, input.classification);
+-    if (automaticSerial && !folderNumber)
+-      throw new Error("رقم المجلد مطلوب للمذكرات ذات الرقم التسلسلي التلقائي.");
+-    if (automaticSerial && (!/^\d+$/.test(memoNumber) || Number(memoNumber) < 1))
+-      throw new Error("الرقم المتسلسل يجب أن يكون رقماً موجباً.");
+-    if (automaticSerial) {
++    if (!folderNumber)
++      throw new Error("رقم المجلد مطلوب لتوليد الرقم التسلسلي.");
++    if (
++      !/^\d+$/.test(memoNumber) ||
++      Number(memoNumber) < 1 ||
++      Number(memoNumber) > MEMOS_PER_FOLDER
++    )
++      throw new Error(`يجب أن يكون الرقم التسلسلي بين 1 و${MEMOS_PER_FOLDER}.`);
++    if (!input.referenceNumber?.trim())
++      throw new Error("الرقم المالي مطلوب ويجب إدخاله يدويًا.");
++    {
+       const previousRows = await tx
+-        .select({ memoNumber: memos.memoNumber, notes: memos.notes })
++        .select({ memoNumber: memos.memoNumber })
+         .from(memos)
+         .where(and(eq(memos.type, input.type), eq(memos.folderNumber, folderNumber)));
+-      const previousSerials = previousRows
+-        .filter(row => legacyMemoClassification(input.type, row.notes) === input.classification)
+-        .map(row => Number(row.memoNumber))
+-        .filter(serial => Number.isInteger(serial) && serial > 0);
+-      const expectedSerial = (previousSerials.length ? Math.max(...previousSerials) : 0) + 1;
++      const expectedSerial = nextAvailableMemoSerial(
++        previousRows.map(row => row.memoNumber)
++      );
++      if (expectedSerial === null)
++        throw new Error(`اكتمل الحد الأقصى وهو ${MEMOS_PER_FOLDER} مذكرة في هذا المجلد.`);
+       if (Number(memoNumber) !== expectedSerial)
+         throw new Error(`الرقم التسلسلي التالي لهذا المجلد هو ${expectedSerial}. حدّث النموذج ثم حاول مرة أخرى.`);
+     }
+@@ -7685,21 +7683,7 @@ export async function createMemo(input: {
+       if (!party || !allowed.includes(party.type))
+         throw new Error("نوع الجهة المختارة لا يطابق نوع المذكرة.");
+     }
+-    if (!automaticSerial) {
+-      const [existing] = await tx
+-        .select({ id: memos.id, status: memos.status })
+-        .from(memos)
+-        .where(and(eq(memos.type, input.type), eq(memos.memoNumber, memoNumber)))
+-        .limit(1);
+-      if (existing)
+-        throw new Error(
+-          `رقم المذكرة ${memoNumber} موجود مسبقًا ضمن هذا النوع وحالتها «${existing.status}». افتح السجل الموجود للمعاينة بدل إنشاء نسخة مكررة.`
+-        );
+-    }
+-    const financialNumber =
+-      input.classification === "purchase" || input.classification === "transfer"
+-        ? memoNumber
+-        : null;
++    const financialNumber = input.referenceNumber?.trim() || null;
+     const result = await tx.insert(memos).values({
+       type: input.type,
+       memoNumber,
+@@ -7901,13 +7885,18 @@ export async function updateMemo(input: {
+       .where(eq(memos.id, input.id))
+       .limit(1);
+     if (!memo) throw new Error("المذكرة غير موجودة.");
+-    const automaticSerial = usesAutomaticSerial(memo.type, input.classification);
+     const memoNumber = input.memoNumber.trim();
+     const folderNumber = input.folderNumber?.trim() || "";
+-    if (automaticSerial && !folderNumber)
+-      throw new Error("رقم المجلد مطلوب للمذكرات ذات الرقم التسلسلي التلقائي.");
+-    if (automaticSerial && (!/^\d+$/.test(memoNumber) || Number(memoNumber) < 1))
+-      throw new Error("الرقم المتسلسل يجب أن يكون رقماً موجباً.");
++    if (!folderNumber)
++      throw new Error("رقم المجلد مطلوب لتوليد الرقم التسلسلي.");
++    if (
++      !/^\d+$/.test(memoNumber) ||
++      Number(memoNumber) < 1 ||
++      Number(memoNumber) > MEMOS_PER_FOLDER
++    )
++      throw new Error(`يجب أن يكون الرقم التسلسلي بين 1 و${MEMOS_PER_FOLDER}.`);
++    if (!input.referenceNumber?.trim())
++      throw new Error("الرقم المالي مطلوب ويجب إدخاله يدويًا.");
+     if (input.partyId) {
+       const [party] = await tx
+         .select({ type: parties.type })
+@@ -7923,25 +7912,21 @@ export async function updateMemo(input: {
+       if (!party || !allowed.includes(party.type))
+         throw new Error("نوع الجهة المختارة لا يطابق نوع المذكرة.");
+     }
+-    if (!automaticSerial) {
+-      const duplicate = await tx
+-        .select({ id: memos.id })
+-        .from(memos)
+-        .where(
+-          and(
+-            eq(memos.type, memo.type),
+-            eq(memos.memoNumber, memoNumber),
+-            sql`${memos.id} <> ${input.id}`
+-          )
++    const duplicate = await tx
++      .select({ id: memos.id })
++      .from(memos)
++      .where(
++        and(
++          eq(memos.type, memo.type),
++          eq(memos.folderNumber, folderNumber),
++          eq(memos.memoNumber, memoNumber),
++          sql`${memos.id} <> ${input.id}`
+         )
+-        .limit(1);
+-      if (duplicate.length)
+-        throw new Error(`رقم المذكرة ${memoNumber} موجود مسبقًا.`);
+-    }
+-    const financialNumber =
+-      input.classification === "purchase" || input.classification === "transfer"
+-        ? input.memoNumber.trim()
+-        : null;
++      )
++      .limit(1);
++    if (duplicate.length)
++      throw new Error(`الرقم التسلسلي ${memoNumber} مستخدم في هذا المجلد.`);
++    const financialNumber = input.referenceNumber?.trim() || null;
+     const oldMovements = await tx
+       .select()
+       .from(stockMovements)
+diff --git a/server/routers.ts b/server/routers.ts
+index 3cb2cac..d08fa56 100644
+--- a/server/routers.ts
++++ b/server/routers.ts
+@@ -2667,13 +2667,13 @@ export const appRouter = router({
+             "return",
+           ]),
+           folderNumber: z.string().trim().max(64).optional(),
+-        })
++        }).optional()
+       )
+       .query(({ input }) =>
+         warehouseDb.getNextMemoSerialNumber(
+-          input.type,
+-          input.classification,
+-          input.folderNumber
++          input?.type,
++          input?.classification,
++          input?.folderNumber
+         )
+       ),
+     previewNextSerialNumber: publicProcedure
+@@ -2687,15 +2687,15 @@ export const appRouter = router({
+             "return",
+           ]),
+           folderNumber: z.string().trim().max(64).optional(),
+-        })
++        }).optional()
+       )
+       .query(({ input }) => {
+         if (process.env.NODE_ENV === "production")
+           throw new TRPCError({ code: "FORBIDDEN" });
+         return warehouseDb.getNextMemoSerialNumber(
+-          input.type,
+-          input.classification,
+-          input.folderNumber
++          input?.type,
++          input?.classification,
++          input?.folderNumber
+         );
+       }),
+     nextMemoId: protectedProcedure.query(() => warehouseDb.getNextMemoId()),
+diff --git a/shared/memoClassification.test.ts b/shared/memoClassification.test.ts
+index 100e092..9b2614e 100644
+--- a/shared/memoClassification.test.ts
++++ b/shared/memoClassification.test.ts
+@@ -29,4 +29,13 @@ describe("تصنيف أنواع المذكرات", () => {
+     expect(classifyMemo({ type: "inbound", notes: "استلام مواد جديدة تدخل أول مرة" })).toBe("purchase");
+     expect(classifyMemo({ type: "inbound", notes: "إدخال مواد قديمة مُرجعة" })).toBe("return");
+   });
++
++  it("يقرأ التصنيف الصريح المخزن مع بيانات المذكرة", () => {
++    expect(
++      classifyMemo({
++        type: "inbound",
++        notes: "__memo_classification:return__ — بيانات الإدخال",
++      })
++    ).toBe("return");
++  });
+ });
+diff --git a/shared/memoClassification.ts b/shared/memoClassification.ts
+index 51e6e66..396a8fd 100644
+--- a/shared/memoClassification.ts
++++ b/shared/memoClassification.ts
+@@ -11,6 +11,11 @@ const normalize = (value: string | null | undefined) => (value ?? "").trim().toL
+ export function classifyMemo(input: MemoClassificationInput): MemoClassification {
+   if (input.classification) return input.classification;
+   const notes = normalize(input.notes);
++  const storedClassification = notes.match(
++    /__memo_classification:(purchase|adjustment|transfer|return)__/i
++  );
++  if (storedClassification)
++    return storedClassification[1].toLowerCase() as MemoClassification;
+   if (input.type === "outbound") {
+     return /تركيب|تنسيق|تحويل/.test(notes) ? "transfer" : "adjustment";
+   }
+diff --git a/shared/memoSerial.test.ts b/shared/memoSerial.test.ts
+new file mode 100644
+index 0000000..e5032cf
+--- /dev/null
++++ b/shared/memoSerial.test.ts
+@@ -0,0 +1,22 @@
++import { describe, expect, it } from "vitest";
++import { MEMOS_PER_FOLDER, nextAvailableMemoSerial } from "./memoSerial";
++
++describe("تسلسل المذكرات داخل المجلد", () => {
++  it("يبدأ بالرقم 1 عندما يكون المجلد فارغًا", () => {
++    expect(nextAvailableMemoSerial([])).toBe(1);
++  });
++
++  it("يختار أول رقم متاح ضمن المجال من 1 إلى 50", () => {
++    expect(nextAvailableMemoSerial(["1", "2", "4"])).toBe(3);
++    expect(nextAvailableMemoSerial([50, 1, 2])).toBe(3);
++  });
++
++  it("يرفض تخصيص رقم بعد اكتمال الخمسين", () => {
++    expect(MEMOS_PER_FOLDER).toBe(50);
++    expect(nextAvailableMemoSerial(Array.from({ length: 50 }, (_, i) => i + 1))).toBeNull();
++  });
++
++  it("يتجاهل أرقام الاستيراد القديمة غير الرقمية أو خارج المجال", () => {
++    expect(nextAvailableMemoSerial(["legacy-44", 0, 51])).toBe(1);
++  });
++});
+diff --git a/shared/memoSerial.ts b/shared/memoSerial.ts
+new file mode 100644
+index 0000000..8efbdfe
+--- /dev/null
++++ b/shared/memoSerial.ts
+@@ -0,0 +1,18 @@
++export const MEMOS_PER_FOLDER = 50;
++
++/** Return the first unused serial in a folder, or null when all 50 are taken. */
++export function nextAvailableMemoSerial(
++  existingNumbers: ReadonlyArray<string | number>
++): number | null {
++  const used = new Set<number>();
++  for (let index = 0; index < existingNumbers.length; index += 1) {
++    const value = existingNumbers[index];
++    const number = Number(value);
++    if (Number.isInteger(number) && number >= 1 && number <= MEMOS_PER_FOLDER)
++      used.add(number);
++  }
++  for (let serial = 1; serial <= MEMOS_PER_FOLDER; serial += 1) {
++    if (!used.has(serial)) return serial;
++  }
++  return null;
++}

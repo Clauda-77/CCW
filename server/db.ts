@@ -5723,6 +5723,13 @@ import {
   userWarehouses,
   warehouses,
 } from "../drizzle/schema";
+import {
+  MEMOS_PER_FOLDER,
+  memoPageCount,
+  memoSerialRangeFits,
+  memoSerialRangesOverlap,
+  nextMemoPageSerial,
+} from "../shared/memoSerial";
 import { ENV } from "./_core/env";
 import { groupMaterialsByCode } from "./materialIdentity";
 import { hashLocalPassword, isValidUsername, normalizeUsername } from "./localAuth";
@@ -7325,13 +7332,6 @@ const legacyMemoClassification = (
   return /إدخال مواد قديمة|إرجاع|مرتجع/.test(value) ? "return" : "purchase";
 };
 
-const usesAutomaticSerial = (
-  type: "inbound" | "outbound",
-  classification: MemoClassification
-) =>
-  (type === "inbound" && classification === "return") ||
-  (type === "outbound" && classification === "adjustment");
-
 export async function listMemos(type: "inbound" | "outbound", limit = 60) {
   const db = await getDb();
   if (!db) return [];
@@ -7551,8 +7551,8 @@ export async function getMemoReconciliation(memoId: number) {
 }
 
 export async function getNextMemoSerialNumber(
-  type: "inbound" | "outbound",
-  classification: MemoClassification,
+  _type: "inbound" | "outbound" = "inbound",
+  _classification: MemoClassification = "purchase",
   folderNumber?: string
 ) {
   const db = await getDb();
@@ -7560,16 +7560,14 @@ export async function getNextMemoSerialNumber(
   const normalizedFolder = folderNumber?.trim();
   if (!normalizedFolder) return "1";
   const rows = await db
-    .select({ memoNumber: memos.memoNumber, notes: memos.notes })
+    .select({ memoNumber: memos.memoNumber, itemCount: count(memoItems.id) })
     .from(memos)
-    .where(
-      and(eq(memos.type, type), eq(memos.folderNumber, normalizedFolder))
-    );
-  const serials = rows
-    .filter(row => legacyMemoClassification(type, row.notes) === classification)
-    .map(row => Number(row.memoNumber))
-    .filter(serial => Number.isInteger(serial) && serial > 0);
-  return String((serials.length ? Math.max(...serials) : 0) + 1);
+    .leftJoin(memoItems, eq(memoItems.memoId, memos.id))
+    .where(eq(memos.folderNumber, normalizedFolder))
+    .groupBy(memos.id);
+  return String(
+    nextMemoPageSerial(rows) ?? MEMOS_PER_FOLDER + 1
+  );
 }
 
 export async function getNextMemoId() {
@@ -7652,23 +7650,31 @@ export async function createMemo(input: {
     const postedAt = new Date();
     const memoNumber = input.memoNumber.trim();
     const folderNumber = input.folderNumber?.trim() || "";
-    const automaticSerial = usesAutomaticSerial(input.type, input.classification);
-    if (automaticSerial && !folderNumber)
-      throw new Error("رقم المجلد مطلوب للمذكرات ذات الرقم التسلسلي التلقائي.");
-    if (automaticSerial && (!/^\d+$/.test(memoNumber) || Number(memoNumber) < 1))
-      throw new Error("الرقم المتسلسل يجب أن يكون رقماً موجباً.");
-    if (automaticSerial) {
+    if (!folderNumber)
+      throw new Error("رقم المجلد مطلوب لتوليد الرقم التسلسلي.");
+    if (
+      !/^\d+$/.test(memoNumber) ||
+      Number(memoNumber) < 1 ||
+      Number(memoNumber) > MEMOS_PER_FOLDER
+    )
+      throw new Error(`يجب أن يكون الرقم التسلسلي بين 1 و${MEMOS_PER_FOLDER}.`);
+    if (!input.referenceNumber?.trim())
+      throw new Error("الرقم المالي مطلوب ويجب إدخاله يدويًا.");
+    {
       const previousRows = await tx
-        .select({ memoNumber: memos.memoNumber, notes: memos.notes })
+        .select({ memoNumber: memos.memoNumber, itemCount: count(memoItems.id) })
         .from(memos)
-        .where(and(eq(memos.type, input.type), eq(memos.folderNumber, folderNumber)));
-      const previousSerials = previousRows
-        .filter(row => legacyMemoClassification(input.type, row.notes) === input.classification)
-        .map(row => Number(row.memoNumber))
-        .filter(serial => Number.isInteger(serial) && serial > 0);
-      const expectedSerial = (previousSerials.length ? Math.max(...previousSerials) : 0) + 1;
+        .leftJoin(memoItems, eq(memoItems.memoId, memos.id))
+        .where(eq(memos.folderNumber, folderNumber))
+        .groupBy(memos.id);
+      const expectedSerial = nextMemoPageSerial(previousRows);
+      if (expectedSerial === null)
+        throw new Error(`اكتملت أرقام الصفحات حتى الحد الأقصى (${MEMOS_PER_FOLDER}) في هذا المجلد.`);
       if (Number(memoNumber) !== expectedSerial)
         throw new Error(`الرقم التسلسلي التالي لهذا المجلد هو ${expectedSerial}. حدّث النموذج ثم حاول مرة أخرى.`);
+      const newPageCount = memoPageCount(input.items.length);
+      if (!memoSerialRangeFits(expectedSerial, newPageCount))
+        throw new Error(`المذكرة تحتاج إلى ${newPageCount} صفحات، ولا تكفي أرقام المجلد المتبقية. حد المجلد ${MEMOS_PER_FOLDER} صفحة.`);
     }
     if (input.partyId) {
       const [party] = await tx
@@ -7685,21 +7691,7 @@ export async function createMemo(input: {
       if (!party || !allowed.includes(party.type))
         throw new Error("نوع الجهة المختارة لا يطابق نوع المذكرة.");
     }
-    if (!automaticSerial) {
-      const [existing] = await tx
-        .select({ id: memos.id, status: memos.status })
-        .from(memos)
-        .where(and(eq(memos.type, input.type), eq(memos.memoNumber, memoNumber)))
-        .limit(1);
-      if (existing)
-        throw new Error(
-          `رقم المذكرة ${memoNumber} موجود مسبقًا ضمن هذا النوع وحالتها «${existing.status}». افتح السجل الموجود للمعاينة بدل إنشاء نسخة مكررة.`
-        );
-    }
-    const financialNumber =
-      input.classification === "purchase" || input.classification === "transfer"
-        ? memoNumber
-        : null;
+    const financialNumber = input.referenceNumber?.trim() || null;
     const result = await tx.insert(memos).values({
       type: input.type,
       memoNumber,
@@ -7896,18 +7888,29 @@ export async function updateMemo(input: {
     throw new Error("أضف بند مادة واحدًا على الأقل إلى المذكرة.");
   return db.transaction(async tx => {
     const [memo] = await tx
-      .select({ id: memos.id, type: memos.type, status: memos.status })
+      .select({
+        id: memos.id,
+        type: memos.type,
+        status: memos.status,
+        memoNumber: memos.memoNumber,
+        folderNumber: memos.folderNumber,
+      })
       .from(memos)
       .where(eq(memos.id, input.id))
       .limit(1);
     if (!memo) throw new Error("المذكرة غير موجودة.");
-    const automaticSerial = usesAutomaticSerial(memo.type, input.classification);
     const memoNumber = input.memoNumber.trim();
     const folderNumber = input.folderNumber?.trim() || "";
-    if (automaticSerial && !folderNumber)
-      throw new Error("رقم المجلد مطلوب للمذكرات ذات الرقم التسلسلي التلقائي.");
-    if (automaticSerial && (!/^\d+$/.test(memoNumber) || Number(memoNumber) < 1))
-      throw new Error("الرقم المتسلسل يجب أن يكون رقماً موجباً.");
+    if (!folderNumber)
+      throw new Error("رقم المجلد مطلوب لتوليد الرقم التسلسلي.");
+    if (
+      !/^\d+$/.test(memoNumber) ||
+      Number(memoNumber) < 1 ||
+      Number(memoNumber) > MEMOS_PER_FOLDER
+    )
+      throw new Error(`يجب أن يكون الرقم التسلسلي بين 1 و${MEMOS_PER_FOLDER}.`);
+    if (!input.referenceNumber?.trim())
+      throw new Error("الرقم المالي مطلوب ويجب إدخاله يدويًا.");
     if (input.partyId) {
       const [party] = await tx
         .select({ type: parties.type })
@@ -7923,25 +7926,42 @@ export async function updateMemo(input: {
       if (!party || !allowed.includes(party.type))
         throw new Error("نوع الجهة المختارة لا يطابق نوع المذكرة.");
     }
-    if (!automaticSerial) {
-      const duplicate = await tx
-        .select({ id: memos.id })
-        .from(memos)
-        .where(
-          and(
-            eq(memos.type, memo.type),
-            eq(memos.memoNumber, memoNumber),
-            sql`${memos.id} <> ${input.id}`
-          )
+    const otherMemos = await tx
+      .select({ memoNumber: memos.memoNumber, itemCount: count(memoItems.id) })
+      .from(memos)
+      .leftJoin(memoItems, eq(memoItems.memoId, memos.id))
+      .where(
+        and(
+          eq(memos.folderNumber, folderNumber),
+          sql`${memos.id} <> ${input.id}`
         )
-        .limit(1);
-      if (duplicate.length)
-        throw new Error(`رقم المذكرة ${memoNumber} موجود مسبقًا.`);
-    }
-    const financialNumber =
-      input.classification === "purchase" || input.classification === "transfer"
-        ? input.memoNumber.trim()
-        : null;
+      )
+      .groupBy(memos.id);
+    const updatedPageCount = memoPageCount(input.items.length);
+    if (!memoSerialRangeFits(Number(memoNumber), updatedPageCount))
+      throw new Error(`عدد صفحات المذكرة يتجاوز الحد الأقصى للمجلد (${MEMOS_PER_FOLDER}).`);
+    const [currentItemsCount] = await tx
+      .select({ itemCount: count(memoItems.id) })
+      .from(memoItems)
+      .where(eq(memoItems.memoId, input.id))
+      .groupBy(memoItems.memoId);
+    const samePageRange =
+      memo.memoNumber === memoNumber &&
+      (memo.folderNumber ?? "") === folderNumber &&
+      memoPageCount(Number(currentItemsCount?.itemCount ?? 0)) ===
+        updatedPageCount;
+    if (
+      otherMemos.some(row =>
+        memoSerialRangesOverlap(
+          Number(memoNumber),
+          updatedPageCount,
+          Number(row.memoNumber),
+          memoPageCount(Number(row.itemCount))
+        )
+      ) && !samePageRange
+    )
+      throw new Error("تعديل المواد يتداخل مع أرقام صفحات مذكرة أخرى في المجلد.");
+    const financialNumber = input.referenceNumber?.trim() || null;
     const oldMovements = await tx
       .select()
       .from(stockMovements)

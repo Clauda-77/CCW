@@ -1,4 +1,4 @@
- // // import { Badge } from "@/components/ui/badge";
+// // import { Badge } from "@/components/ui/badge";
 // // import { Button } from "@/components/ui/button";
 // // import { Card, CardContent } from "@/components/ui/card";
 // // import {
@@ -3646,6 +3646,10 @@ import {
 } from "@shared/memoClassification";
 import { filterMaterials } from "@shared/materialSearch";
 import { filterMemos } from "@shared/memoSearch";
+import {
+  MEMO_PRINT_ROWS_PER_PAGE,
+  MEMOS_PER_FOLDER,
+} from "@shared/memoSerial";
 
 const statusLabel = {
   draft: "مسودة",
@@ -3728,9 +3732,7 @@ export default function MemosPage({
     : transferMode
       ? "transfer"
       : outboundClassification;
-  const automaticSerialNumber =
-    (inbound && draftClassification === "return") ||
-    (!inbound && draftClassification === "adjustment");
+  const automaticSerialNumber = true;
   const previousAutomaticSerialMode = useRef(automaticSerialNumber);
   const [memoNotes, setMemoNotes] = useState("");
   const [lines, setLines] = useState<Line[]>([emptyLine()]);
@@ -3775,12 +3777,16 @@ export default function MemosPage({
   const nextSerialLive = trpc.memos.nextSerialNumber.useQuery(
     { type: kind, classification: draftClassification, folderNumber },
     {
-      enabled: isAuthenticated && automaticSerialNumber,
+      enabled:
+        isAuthenticated && automaticSerialNumber && Boolean(folderNumber.trim()),
     }
   );
   const nextSerialPreview = trpc.memos.previewNextSerialNumber.useQuery(
     { type: kind, classification: draftClassification, folderNumber },
-    { enabled: usePreview && automaticSerialNumber }
+    {
+      enabled:
+        usePreview && automaticSerialNumber && Boolean(folderNumber.trim()),
+    }
   );
   const materialsLive = trpc.materials.list.useQuery(
     {
@@ -3985,14 +3991,8 @@ export default function MemosPage({
       setOpen(false);
       clearForm();
       await utils.memos.list.invalidate({ type: kind });
-      await utils.memos.nextSerialNumber.invalidate({
-        type: kind,
-        classification: draftClassification,
-      });
-      await utils.memos.previewNextSerialNumber.invalidate({
-        type: kind,
-        classification: draftClassification,
-      });
+      await utils.memos.nextSerialNumber.invalidate();
+      await utils.memos.previewNextSerialNumber.invalidate();
       await utils.memos.nextMemoId.invalidate();
       await utils.memos.previewNextMemoId.invalidate();
       toast.success("تم إنشاء المذكرة وترحيل حركتها إلى المخزون بنجاح.");
@@ -4100,7 +4100,7 @@ export default function MemosPage({
     openQuickMaterial();
   };
   const priceAllowed = memoClassificationHasPrice(draftClassification);
-  const hasFinancialNumber = (inbound && !inboundEntry) || transferMode;
+  const hasFinancialNumber = true;
   useEffect(() => {
     const memo = editQuery.data;
     if (editTargetId === null || !memo) return;
@@ -4170,7 +4170,12 @@ export default function MemosPage({
   ]);
   useEffect(() => {
     if (!open || editTargetId !== null) return;
-    if (automaticSerialNumber) setMemoNumber(nextSerialNumber ?? "");
+    if (automaticSerialNumber)
+      setMemoNumber(
+        nextSerialNumber && Number(nextSerialNumber) <= MEMOS_PER_FOLDER
+          ? nextSerialNumber
+          : ""
+      );
     else if (previousAutomaticSerialMode.current) setMemoNumber("");
     previousAutomaticSerialMode.current = automaticSerialNumber;
   }, [automaticSerialNumber, editTargetId, nextSerialNumber, open]);
@@ -4204,16 +4209,35 @@ export default function MemosPage({
       }))
       .filter(item => item.materialId > 0 && item.quantity > 0);
     const normalizedMemoNumber = memoNumber.trim();
-    if (!warehouseId || !normalizedMemoNumber) {
-      toast.error("أدخل رقم المذكرة واختر المستودع.");
+    const normalizedFinancialNumber = referenceNumber.trim();
+    if (!warehouseId || !normalizedMemoNumber || !folderNumber.trim()) {
+      toast.error("أدخل الرقم التسلسلي ورقم المجلد واختر المستودع.");
       return;
     }
     if (
       automaticSerialNumber &&
       (!/^\d+$/.test(normalizedMemoNumber) ||
-        Number(normalizedMemoNumber) < 1)
+        Number(normalizedMemoNumber) < 1 ||
+        Number(normalizedMemoNumber) > MEMOS_PER_FOLDER)
     ) {
-      toast.error("الرقم المتسلسل يجب أن يكون رقماً موجباً.");
+      toast.error(`يجب أن يكون الرقم المتسلسل بين 1 و${MEMOS_PER_FOLDER}.`);
+      return;
+    }
+    const requiredPageCount = Math.max(
+      1,
+      Math.ceil(items.length / MEMO_PRINT_ROWS_PER_PAGE)
+    );
+    if (
+      Number(normalizedMemoNumber) + requiredPageCount - 1 >
+      MEMOS_PER_FOLDER
+    ) {
+      toast.error(
+        `المذكرة تحتاج إلى ${requiredPageCount} صفحات، ولا تكفي أرقام الصفحات المتبقية في هذا المجلد.`
+      );
+      return;
+    }
+    if (!normalizedFinancialNumber) {
+      toast.error("أدخل الرقم المالي يدويًا.");
       return;
     }
     const duplicate = rows.find(
@@ -4240,14 +4264,14 @@ export default function MemosPage({
       memoDate: new Date(`${memoDate}T00:00:00`),
       warehouseId: Number(warehouseId),
       partyId: partyId ? Number(partyId) : undefined,
-      folderNumber: folderNumber || undefined,
+      folderNumber: folderNumber.trim(),
       orderNumber: orderNumber || undefined,
       orderDate: orderDate ? new Date(`${orderDate}T00:00:00`) : undefined,
       invoiceNumber: invoiceNumber || undefined,
       invoiceDate: invoiceDate
         ? new Date(`${invoiceDate}T00:00:00`)
         : undefined,
-      referenceNumber: hasFinancialNumber ? normalizedMemoNumber : undefined,
+      referenceNumber: normalizedFinancialNumber,
       notes: `${memoClassificationLabel(draftClassification)} — ${memoClassificationDescription(draftClassification)}${memoNotes.trim() ? ` — ${memoNotes.trim()}` : ""}`,
       items,
     };
@@ -4258,6 +4282,7 @@ export default function MemosPage({
   const includeInvoiceFields = inbound || transferMode;
   const fields = [
     ["الرقم المتسلسل", memoNumber, setMemoNumber, "text"],
+    ["الرقم المالي", referenceNumber, setReferenceNumber, "text"],
     ["التاريخ", memoDate, setMemoDate, "date"],
     ["المستودع", warehouseId, setWarehouseId, "warehouse"],
     ["الجهة / المورد", partyId, setPartyId, "party"],
@@ -4778,12 +4803,30 @@ export default function MemosPage({
                         />
                       ) : (
                         <Input
-                          required={label === "الرقم المتسلسل"}
+                          required={
+                            label === "الرقم المتسلسل" ||
+                            label === "الرقم المالي"
+                          }
+                          readOnly={
+                            label === "الرقم المتسلسل" && automaticSerialNumber
+                          }
                           type={type}
                           value={value}
                           onChange={event => setValue(event.target.value)}
                           className="mt-1 h-8 border-[#b8ddeb]"
                         />
+                      )}
+                      {label === "الرقم المتسلسل" && (
+                        <p className="mt-1 text-[10px] text-[#4b7792]">
+                          {Number(nextSerialNumber) > MEMOS_PER_FOLDER
+                            ? `اكتملت أرقام الصفحات حتى ${MEMOS_PER_FOLDER}. اختر رقم مجلد آخر.`
+                            : `رقم أول صفحة؛ كل ${MEMO_PRINT_ROWS_PER_PAGE} مادة تستهلك رقمًا متسلسلًا.`}
+                        </p>
+                      )}
+                      {label === "الرقم المالي" && (
+                        <p className="mt-1 text-[10px] text-[#4b7792]">
+                          يُدخل يدويًا ولا يرتبط بالرقم التسلسلي.
+                        </p>
                       )}
                     </div>
                   ))}

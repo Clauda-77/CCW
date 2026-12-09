@@ -119,30 +119,36 @@ export default function WarehousesPage() {
   //   []) as WarehouseRow[];
   // const parties = ((isDevelopment ? partyPreview : partyLive).data ??
   //   []) as PartyRow[];
-  const warehouseQueryInput = { limit: 5 };
-  const partyQueryInput = { limit: 5000 };
+const warehouseQueryInput = { limit: 5 };
+const partyQueryInput = { limit: 5000 };
 
-  const warehouseLive = trpc.entities.listWarehouses.useQuery(
-    { ...warehouseQueryInput, search: warehouseSearch },
-    { enabled: isAuthenticated && !isDevelopment }
-  );
-  const warehousePreview = trpc.entities.previewListWarehouses.useQuery(
-    { ...warehouseQueryInput, search: warehouseSearch },
-    { enabled: isDevelopment }
-  );
-  const partyLive = trpc.entities.listParties.useQuery(
-    { ...partyQueryInput, search: partySearch },
-    { enabled: isAuthenticated && !isDevelopment }
-  );
-  const partyPreview = trpc.entities.previewListParties.useQuery(
-    { ...partyQueryInput, search: partySearch },
-    { enabled: isDevelopment }
-  );
+const warehouseLive = trpc.entities.listWarehouses.useQuery(
+  { ...warehouseQueryInput, search: warehouseSearch },
+  { enabled: isAuthenticated }
+);
 
-  const warehouses = ((isDevelopment ? warehousePreview : warehouseLive).data ??
-    []) as WarehouseRow[];
-  const parties = ((isDevelopment ? partyPreview : partyLive).data ??
-    []) as PartyRow[];
+const warehousePreview = trpc.entities.previewListWarehouses.useQuery(
+  { ...warehouseQueryInput, search: warehouseSearch },
+  { enabled: isDevelopment && !isAuthenticated }
+);
+
+const partyLive = trpc.entities.listParties.useQuery(
+  { ...partyQueryInput, search: partySearch },
+  { enabled: isAuthenticated }
+);
+
+const partyPreview = trpc.entities.previewListParties.useQuery(
+  { ...partyQueryInput, search: partySearch },
+  { enabled: isDevelopment && !isAuthenticated }
+);
+
+const warehouses = (
+  (isAuthenticated ? warehouseLive : warehousePreview).data ?? []
+) as WarehouseRow[];
+
+const parties = (
+  (isAuthenticated ? partyLive : partyPreview).data ?? []
+) as PartyRow[];
   const partyGroups = [
     { type: "both" as const, title: "مورد ومستلم" },
     { type: "supplier" as const, title: "الموردون فقط" },
@@ -504,50 +510,7 @@ export default function WarehousesPage() {
           )}
         </div>
       </section>
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Card className="soft-shadow border-white/75 bg-white/85">
-          <CardContent className="p-5">
-            <Warehouse className="h-5 w-5 text-[#17698a]" />
-            <p className="mt-4 text-2xl font-extrabold">{warehouses.length}</p>
-            <p className="mt-1 text-sm text-muted-foreground">
-              مستودع مطابق للبحث
-            </p>
-          </CardContent>
-        </Card>
-        <Card className="soft-shadow border-white/75 bg-white/85">
-          <CardContent className="p-5">
-            <Building2 className="h-5 w-5 text-[#17698a]" />
-            <p className="mt-4 text-2xl font-extrabold">
-              {warehouses.filter(row => row.kind === "central").length}
-            </p>
-            <p className="mt-1 text-sm text-muted-foreground">
-              مستودعات مركزية
-            </p>
-          </CardContent>
-        </Card>
-        <Card className="soft-shadow border-white/75 bg-white/85">
-          <CardContent className="p-5">
-            <UsersRound className="h-5 w-5 text-[#17698a]" />
-            <p className="mt-4 text-2xl font-extrabold">{parties.length}</p>
-            <p className="mt-1 text-sm text-muted-foreground">
-              جهة مطابقة للبحث
-            </p>
-          </CardContent>
-        </Card>
-        <Card className="soft-shadow border-white/75 bg-white/85">
-          <CardContent className="p-5">
-            <MapPin className="h-5 w-5 text-[#17698a]" />
-            <p className="mt-4 text-2xl font-extrabold">
-              {
-                parties.filter(
-                  row => row.type === "supplier" || row.type === "both"
-                ).length
-              }
-            </p>
-            <p className="mt-1 text-sm text-muted-foreground">جهات موردة</p>
-          </CardContent>
-        </Card>
-      </div>
+ 
       <Card className="soft-shadow overflow-hidden border-white/75 bg-white/85">
         <CardContent className="p-0">
           <div className="flex flex-col gap-3 border-b border-slate-100 px-5 py-4 md:flex-row md:items-center md:justify-between">
